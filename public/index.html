@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Daykeeper — One date, one keeper</title>
+  <meta name="description" content="Keep a day of the calendar with Pi. Birthdays, anniversaries, the day you joined Pi — one date, one keeper.">
+  <meta name="theme-color" content="#2B2466">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://sdk.minepi.com/pi-sdk.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="brand">
+      <img src="/logo.svg" alt="" width="36" height="36">
+      <div>
+        <h1>Daykeeper</h1>
+        <p class="tagline" data-t="tagline"></p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <label class="sr-only" for="lang">Language</label>
+      <select id="lang" class="lang"></select>
+      <button id="loginBtn" class="btn btn-primary btn-sm" type="button" data-t="login"></button>
+      <span id="userChip" class="user-chip" hidden></span>
+    </div>
+  </header>
+
+  <p id="piNotice" class="notice" hidden data-t="openInPi"></p>
+
+  <main id="main" tabindex="-1">
+    <!-- TODAY -->
+    <section id="view-today" class="view" role="tabpanel" aria-labelledby="tab-today">
+      <div id="todayHero" class="hero card"></div>
+      <div class="stats" id="stats" aria-live="polite"></div>
+      <div class="card">
+        <h2 data-t="sameDayTitle"></h2>
+        <p class="muted small" data-t="sameDaySub"></p>
+        <div id="sameDay" class="year-strip"></div>
+      </div>
+      <div class="card">
+        <h2 data-t="weekTitle"></h2>
+        <ul id="weekList" class="list"></ul>
+      </div>
+    </section>
+
+    <!-- CALENDAR -->
+    <section id="view-calendar" class="view" role="tabpanel" aria-labelledby="tab-calendar" hidden>
+      <div class="card">
+        <div class="cal-head">
+          <button id="prevMonth" class="icon-btn" type="button"><span aria-hidden="true">‹</span><span class="sr-only" data-t="prevMonth"></span></button>
+          <h2 id="monthLabel" aria-live="polite"></h2>
+          <button id="nextMonth" class="icon-btn" type="button"><span aria-hidden="true">›</span><span class="sr-only" data-t="nextMonth"></span></button>
+        </div>
+        <div class="cal-tools">
+          <label><span data-t="yearLabel"></span>
+            <select id="yearSel"></select>
+          </label>
+          <form id="jumpForm" class="jump">
+            <label><span data-t="jumpLabel"></span>
+              <input id="jumpDate" type="date" required>
+            </label>
+            <button class="btn btn-ghost btn-sm" type="submit" data-t="go"></button>
+          </form>
+        </div>
+        <div class="weekdays" id="weekdays" aria-hidden="true"></div>
+        <div class="grid" id="grid" role="grid"></div>
+        <p class="muted small" id="keptCount"></p>
+        <ul class="legend" aria-hidden="true">
+          <li><span class="sw sw-free"></span><span data-t="legendFree"></span></li>
+          <li><span class="sw sw-kept"></span><span data-t="legendKept"></span></li>
+          <li><span class="sw sw-mine"></span><span data-t="legendMine"></span></li>
+          <li><span class="sw sw-today"></span><span data-t="legendToday"></span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- MY DAYS -->
+    <section id="view-mine" class="view" role="tabpanel" aria-labelledby="tab-mine" hidden>
+      <div id="mine"></div>
+    </section>
+
+    <!-- ABOUT -->
+    <section id="view-about" class="view" role="tabpanel" aria-labelledby="tab-about" hidden>
+      <div class="card" id="about"></div>
+    </section>
+  </main>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button id="tab-today" role="tab" data-view="today" aria-selected="true"><span class="ti" aria-hidden="true">☀</span><span data-t="tabToday"></span></button>
+    <button id="tab-calendar" role="tab" data-view="calendar" aria-selected="false"><span class="ti" aria-hidden="true">▦</span><span data-t="tabCalendar"></span></button>
+    <button id="tab-mine" role="tab" data-view="mine" aria-selected="false"><span class="ti" aria-hidden="true">★</span><span data-t="tabMine"></span></button>
+    <button id="tab-about" role="tab" data-view="about" aria-selected="false"><span class="ti" aria-hidden="true">?</span><span data-t="tabAbout"></span></button>
+  </nav>
+
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <button class="icon-btn sheet-close" type="button" data-close><span aria-hidden="true">×</span><span class="sr-only" data-t="close"></span></button>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

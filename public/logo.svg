@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Daykeeper logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2B2466"/>
+      <stop offset="1" stop-color="#4E42D6"/>
+    </linearGradient>
+    <clipPath id="page">
+      <rect x="112" y="136" width="288" height="272" rx="44"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- calendar page -->
+  <g clip-path="url(#page)">
+    <rect x="112" y="136" width="288" height="272" fill="#FFF8EC"/>
+    <rect x="112" y="136" width="288" height="66" fill="#F4B740"/>
+  </g>
+  <!-- binder rings -->
+  <rect x="178" y="104" width="24" height="66" rx="12" fill="#FFF8EC" stroke="#2B2466" stroke-width="7"/>
+  <rect x="310" y="104" width="24" height="66" rx="12" fill="#FFF8EC" stroke="#2B2466" stroke-width="7"/>
+  <!-- keyhole holding a rising sun -->
+  <g>
+    <circle cx="256" cy="282" r="46" fill="#2B2466"/>
+    <path d="M232 306 L280 306 L294 372 Q296 380 288 380 L224 380 Q216 380 218 372 Z" fill="#2B2466"/>
+    <circle cx="256" cy="282" r="22" fill="#F4B740"/>
+    <g stroke="#F4B740" stroke-width="6" stroke-linecap="round">
+      <line x1="256" y1="248" x2="256" y2="242"/>
+      <line x1="232" y1="258" x2="228" y2="254"/>
+      <line x1="280" y1="258" x2="284" y2="254"/>
+    </g>
+  </g>
+</svg>

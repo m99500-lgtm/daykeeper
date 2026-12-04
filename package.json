@@ -1,0 +1,16 @@
+{
+  "name": "daykeeper",
+  "version": "1.0.0",
+  "description": "Daykeeper - keep a day of the calendar with Pi. One date, one keeper.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
