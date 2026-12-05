@@ -16,6 +16,13 @@ const MAX_PRICE = Number(process.env.MAX_PRICE_PI || 10000); // guard against ty
 const YEAR_SPAN = 10; // past and future years open for keeping
 const ADMINS = (process.env.ADMIN_USERNAMES || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const LIMITS = { message: 80, question: 60, option: 24, wish: 60 };
+// Where collected Pi goes (percent). Change in Vercel env vars; they should add up to 100.
+const ALLOCATION = [
+  { key: 'ops', pct: Number(process.env.ALLOC_OPS || 50) },
+  { key: 'community', pct: Number(process.env.ALLOC_COMMUNITY || 30) },
+  { key: 'ecosystem', pct: Number(process.env.ALLOC_ECOSYSTEM || 20) },
+];
+const PI_UNIT = 1e7; // totals are stored as whole numbers of 0.0000001 Pi
 
 // ---------- helpers ----------
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -118,6 +125,7 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     ['HSET', `yearmap:${date.slice(0, 4)}`, date, username],
     ['SADD', `user:${uid}:days`, date],
     ['SADD', 'keepers', uid],
+    ['INCRBY', 'total:pi', String(Math.round(roundPi(amount) * PI_UNIT))],
     ['DEL', `lock:${date}`, `draft:${uid}:${date}`],
     ['SET', `payment:${paymentId}`, JSON.stringify({ uid, date, amount, status: 'completed', txid })],
   ]);
@@ -136,8 +144,56 @@ app.get('/api/config', (req, res) => {
     sandbox: process.env.PI_SANDBOX === '1',
     devMode: pi.FAKE,
     limits: LIMITS,
+    allocation: ALLOCATION,
   });
 });
+
+// Public record of how much Pi came in and how it was used.
+app.get('/api/transparency', wrap(async (req, res) => {
+  const [totalRaw, serial, keepers, logRaw] = await store.pipeline([
+    ['GET', 'total:pi'], ['GET', 'counter:serial'], ['SCARD', 'keepers'], ['LRANGE', 'spend:log', '0', '199'],
+  ]);
+  const total = Number(totalRaw || 0) / PI_UNIT;
+  const records = (logRaw || []).map((r) => { try { return JSON.parse(r); } catch { return null; } }).filter(Boolean);
+  const used = {};
+  records.forEach((r) => { used[r.category] = roundPi((used[r.category] || 0) + r.amount); });
+  res.json({
+    ok: true,
+    totalPi: roundPi(total),
+    daysKept: Number(serial || 0),
+    keepers: Number(keepers || 0),
+    allocation: ALLOCATION.map((a) => ({ ...a, allocatedPi: roundPi((total * a.pct) / 100), usedPi: used[a.key] || 0 })),
+    records,
+  });
+}));
+
+// Admin: record a real use of collected Pi (amount, note, blockchain tx).
+app.post('/api/admin/spend', requireUser, wrap(async (req, res) => {
+  if (!isAdmin(req.user)) return fail(res, 403, 'not_admin');
+  const category = String((req.body && req.body.category) || '');
+  if (!ALLOCATION.some((a) => a.key === category)) return fail(res, 400, 'invalid_category');
+  const amount = roundPi(req.body.amount);
+  if (!Number.isFinite(amount) || amount <= 0) return fail(res, 400, 'invalid_amount');
+  const rec = {
+    id: crypto.randomBytes(6).toString('hex'),
+    category,
+    amount,
+    note: cleanText(req.body.note, 100),
+    txid: cleanText(req.body.txid, 100).replace(/\s/g, ''),
+    at: Date.now(),
+  };
+  await store.cmd('LPUSH', 'spend:log', JSON.stringify(rec));
+  res.json({ ok: true, record: rec });
+}));
+
+app.delete('/api/admin/spend/:id', requireUser, wrap(async (req, res) => {
+  if (!isAdmin(req.user)) return fail(res, 403, 'not_admin');
+  const all = await store.cmd('LRANGE', 'spend:log', '0', '-1');
+  const raw = all.find((r) => { try { return JSON.parse(r).id === req.params.id; } catch { return false; } });
+  if (!raw) return fail(res, 404, 'not_found');
+  await store.cmd('LREM', 'spend:log', '0', raw);
+  res.json({ ok: true });
+}));
 
 app.get('/api/stats', wrap(async (req, res) => {
   const [serial, keepers] = await store.pipeline([['GET', 'counter:serial'], ['SCARD', 'keepers']]);

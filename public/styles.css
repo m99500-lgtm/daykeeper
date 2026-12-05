@@ -168,6 +168,19 @@ details.q .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margi
 .steps .num { width: 34px; height: 34px; border-radius: 50%; background: var(--gold); display: grid; place-items: center; font-weight: 800; }
 .rules { padding-left: 20px; margin: 6px 0 14px; display: grid; gap: 6px; }
 
+/* where the Pi goes */
+.alloc { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.alloc li { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; align-items: start; }
+.alloc li > span:nth-child(2) { display: grid; }
+.alloc-dot { width: 12px; height: 12px; border-radius: 50%; margin-top: 5px; }
+.alloc-ops { background: var(--indigo); }
+.alloc-community { background: var(--gold); }
+.alloc-ecosystem { background: #3BA776; }
+.alloc-num { font-weight: 800; text-align: right; display: grid; white-space: nowrap; }
+.opt-preview { border: 1.5px solid var(--line); border-radius: 12px; padding: 8px 12px; margin-top: 6px; background: var(--card); }
+.admin-form { display: grid; gap: 8px; margin-top: 14px; background: #F6F4FF; }
+.admin-form select, .admin-form input { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 40px; background: var(--card); }
+
 /* bottom tabs */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 .tabs button { border: 0; background: none; min-height: 60px; display: grid; place-items: center; gap: 0; font-size: .75rem; font-weight: 600; color: var(--muted); cursor: pointer; padding: 6px 0; }

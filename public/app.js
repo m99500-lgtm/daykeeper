@@ -360,6 +360,51 @@
       el('h2', null, t('rulesTitle')),
       el('ul', { class: 'rules' }, ...t('rules').map((r) => el('li', null, r))),
       el('p', { class: 'small' }, el('a', { href: '/privacy.html' }, t('privacy')), ' · ', el('a', { href: '/terms.html' }, t('terms'))));
+    renderTransparency();
+  }
+
+  async function renderTransparency() {
+    const box = $('#transparency');
+    let d;
+    try { d = await api('/api/transparency'); } catch { box.replaceChildren(); return; }
+    const catName = (k) => t('alloc_' + k);
+    const rows = d.allocation.map((a) => el('li', null,
+      el('span', { class: 'alloc-dot alloc-' + a.key, 'aria-hidden': 'true' }),
+      el('span', null, el('b', null, `${catName(a.key)} · ${a.pct}%`), el('small', { class: 'muted' }, t('allocDesc_' + a.key))),
+      el('span', { class: 'alloc-num' }, el('span', null, t('allocAllocated', { n: fmtPi(a.allocatedPi) })), el('small', { class: 'muted' }, t('allocUsed', { n: fmtPi(a.usedPi) })))));
+    const recs = d.records.length ? el('ul', { class: 'wishes' }, ...d.records.map((r) => el('li', null,
+      el('div', null,
+        el('b', null, `${new Intl.DateTimeFormat(S.lang, { dateStyle: 'medium' }).format(new Date(r.at))} · ${catName(r.category)} · ${fmtPi(r.amount)} Pi`),
+        r.note || '',
+        r.txid ? el('div', null, el('a', { class: 'small', href: `https://blockexplorer.minepi.com/mainnet/transactions/${encodeURIComponent(r.txid)}`, target: '_blank', rel: 'noopener' }, '⛓ ' + t('onChainShort'))) : null),
+      S.user && S.user.isAdmin ? el('button', { class: 'link-btn', type: 'button', onclick: async () => {
+        try { await api('/api/admin/spend/' + r.id, { method: 'DELETE' }); renderTransparency(); } catch (e) { toast(errText(e.code)); }
+      } }, t('delete')) : null))) : el('p', { class: 'muted small' }, t('allocNoRecords'));
+
+    const parts = [
+      el('h2', null, t('transTitle')),
+      el('p', { class: 'muted small', style: 'margin-top:0' }, t('transSub')),
+      el('div', { class: 'stats', style: 'margin:10px 0' },
+        el('div', { class: 'stat' }, el('b', null, fmtPi(d.totalPi)), el('span', null, t('transTotal'))),
+        el('div', { class: 'stat' }, el('b', null, d.daysKept), el('span', null, t('statsDays')))),
+      el('ul', { class: 'alloc' }, ...rows),
+      el('h3', { style: 'margin-top:14px' }, t('transRecords')),
+      recs,
+    ];
+    if (S.user && S.user.isAdmin) {
+      const cat = el('select', { 'aria-label': t('adminCategory') }, ...d.allocation.map((a) => el('option', { value: a.key }, catName(a.key))));
+      const amt = el('input', { type: 'number', step: 'any', min: '0', placeholder: 'Pi', 'aria-label': 'Pi' });
+      const note = el('input', { type: 'text', maxlength: 100, placeholder: t('adminNote'), 'aria-label': t('adminNote') });
+      const tx = el('input', { type: 'text', maxlength: 100, placeholder: 'txid', 'aria-label': 'txid' });
+      parts.push(el('form', { class: 'card admin-form', onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api('/api/admin/spend', { method: 'POST', body: { category: cat.value, amount: Number(amt.value), note: note.value, txid: tx.value } });
+          renderTransparency();
+        } catch (er) { toast(errText(er.code)); }
+      } }, el('b', null, '🔧 ' + t('adminAdd')), cat, amt, note, tx, el('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, t('save'))));
+    }
+    box.replaceChildren(...parts);
   }
 
   // ---------- day sheet ----------
@@ -388,42 +433,35 @@
     else openSheet([...head, keptView(date, info)]);
   }
 
-  function adoptForm(date, info) {
+  function adoptForm(date, info, init) {
     const c = S.config;
+    const d0 = init || {};
     if (info.reserved) return el('div', { class: 'stack' }, el('p', { class: 'card' }, t('reservedNow')));
     const minS = fmtPi(c.minPrice);
-    const amount = el('input', { id: 'amt', type: 'number', inputmode: 'decimal', min: c.minPrice, max: c.maxPrice, step: 'any', value: minS, required: true, 'aria-describedby': 'amtHelp' });
-    const msg = el('textarea', { id: 'msg', maxlength: c.limits.message, placeholder: t('messagePh') });
-    const msgCount = el('div', { class: 'counter', 'aria-hidden': 'true' }, `0/${c.limits.message}`);
+    const amount = el('input', { id: 'amt', type: 'number', inputmode: 'decimal', min: c.minPrice, max: c.maxPrice, step: 'any', value: d0.amount ? fmtPi(d0.amount) : minS, required: true, 'aria-describedby': 'amtHelp' });
+    const msg = el('textarea', { id: 'msg', maxlength: c.limits.message, placeholder: t('messagePh') }, d0.message || '');
+    const msgCount = el('div', { class: 'counter', 'aria-hidden': 'true' }, `${[...(d0.message || '')].length}/${c.limits.message}`);
     msg.addEventListener('input', () => { msgCount.textContent = `${[...msg.value].length}/${c.limits.message}`; });
-    const q = el('input', { id: 'q', type: 'text', maxlength: c.limits.question, placeholder: t('questionPh') });
-    const opts = [1, 2, 3, 4].map((n) => el('input', { type: 'text', maxlength: c.limits.option, 'aria-label': t('optionLabel', { n }), placeholder: t('optionLabel', { n }) }));
-    const agree = el('input', { id: 'agree', type: 'checkbox' });
-    const submit = el('button', { class: 'btn btn-primary btn-block', type: 'submit', disabled: true }, t('keepFor', { amount: minS }));
+    const q = el('input', { id: 'q', type: 'text', maxlength: c.limits.question, placeholder: t('questionPh'), value: d0.question || '' });
+    const opts = [1, 2, 3, 4].map((n) => el('input', { type: 'text', maxlength: c.limits.option, 'aria-label': t('optionLabel', { n }), placeholder: t('optionLabel', { n }), value: (d0.options || [])[n - 1] || '' }));
+    const agree = el('input', { id: 'agree', type: 'checkbox', checked: Boolean(d0.agreed) });
+    const submit = el('button', { class: 'btn btn-primary btn-block', type: 'submit', disabled: true }, '👁 ' + t('previewBtn'));
     const sync = () => {
       const v = Number(amount.value);
       const okAmt = Number.isFinite(v) && v >= c.minPrice && v <= c.maxPrice;
       submit.disabled = !(okAmt && agree.checked);
-      submit.textContent = t('keepFor', { amount: okAmt ? fmtPi(v) : minS });
     };
     amount.addEventListener('input', sync);
     agree.addEventListener('change', sync);
     const quick = [c.minPrice, c.minPrice * 3, c.minPrice * 5, c.minPrice * 10].map((v) =>
       el('button', { type: 'button', onclick: () => { amount.value = fmtPi(v); sync(); } }, fmtPi(v) + ' Pi'));
 
-    const form = el('form', { class: 'stack', onsubmit: async (e) => {
+    const form = el('form', { class: 'stack', onsubmit: (e) => {
       e.preventDefault();
-      if (!(await ensureLogin())) return;
-      submit.disabled = true;
-      submit.textContent = t('paying');
       const question = q.value.trim();
-      await keepDay(date, {
-        amount: Number(amount.value),
-        message: msg.value,
-        question,
-        options: question ? opts.map((o) => o.value.trim()).filter(Boolean) : [],
-      });
-      sync();
+      const options = question ? opts.map((o) => o.value.trim()).filter(Boolean) : [];
+      if (question && options.length < 2) { toast(errText('need_two_options')); return; }
+      showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true });
     } },
       el('p', { class: 'card', style: 'margin:0' }, '✦ ' + t('waiting')),
       el('div', { class: 'field' },
@@ -432,12 +470,62 @@
         el('div', { class: 'quick' }, ...quick),
         el('small', { id: 'amtHelp', class: 'muted' }, t('amountHelp', { min: minS }))),
       el('div', { class: 'field' }, el('label', { for: 'msg' }, t('messageLabel')), msg, msgCount),
-      el('details', { class: 'q' }, el('summary', null, t('addQuestion')),
+      el('details', { class: 'q', open: Boolean(d0.question) }, el('summary', null, t('addQuestion')),
         el('div', { class: 'field' }, el('label', { for: 'q' }, t('questionLabel')), q),
         el('div', { class: 'opts' }, ...opts)),
       el('label', { class: 'check', for: 'agree' }, agree, el('span', null, t('rulesCheck'))),
       submit);
+    setTimeout(sync, 0);
     return form;
+  }
+
+  // Where the Pi goes, in plain numbers for a given amount.
+  function allocationList(amount) {
+    return el('ul', { class: 'alloc' }, ...(S.config.allocation || []).map((a) => el('li', null,
+      el('span', { class: 'alloc-dot alloc-' + a.key, 'aria-hidden': 'true' }),
+      el('span', null, el('b', null, t('alloc_' + a.key)), el('small', { class: 'muted' }, t('allocDesc_' + a.key))),
+      el('span', { class: 'alloc-num' }, amount === undefined ? `${a.pct}%` : `${fmtPi(Math.round(amount * a.pct * 1e5) / 1e7)} Pi`))));
+  }
+
+  // Step 2: show exactly what the keeper will get, before paying.
+  async function showPreview(date, info, draft) {
+    const head = [
+      el('h2', { class: 'title', id: 'sheetTitle' }, t('previewTitle')),
+      el('p', { class: 'muted', style: 'margin:0' }, t('previewSub')),
+    ];
+    let nextNo = '?';
+    try { const s = await api('/api/stats'); nextNo = s.daysKept + 1; } catch { /* keep ? */ }
+    const name = S.user ? S.user.username : t('previewYou');
+    const fake = { date, username: name, amount: draft.amount, message: draft.message, serial: nextNo };
+    const cert = await drawCertificate({ ...fake, streak: 1, badge: null, txid: '' }, true);
+    const pay = el('button', { class: 'btn btn-primary btn-block', type: 'button' }, t('keepFor', { amount: fmtPi(draft.amount) }));
+    pay.addEventListener('click', async () => {
+      if (!(await ensureLogin())) return;
+      pay.disabled = true;
+      pay.textContent = t('paying');
+      await keepDay(date, draft);
+      pay.disabled = false;
+      pay.textContent = t('keepFor', { amount: fmtPi(draft.amount) });
+    });
+    openSheet([...head, el('div', { class: 'stack' },
+      el('div', { class: 'hero card', style: 'padding:16px' },
+        el('p', { class: 'eyebrow' }, '☀ ' + t('previewOnDay', { date: fmtLong(date) })),
+        keeperCard({ day: fake, badge: null, streak: 1, cheers: 0 }),
+        draft.question ? el('div', { class: 'card poll', style: 'margin-top:10px;text-align:left' },
+          el('div', { class: 'muted small' }, t('pollTitle')),
+          el('h3', { style: 'margin:2px 0 4px' }, draft.question),
+          ...draft.options.map((o) => el('div', { class: 'opt-preview' }, o))) : null),
+      el('div', { class: 'cert' }, el('img', { src: cert, alt: `${t('certTitle')} — ${t('previewTitle')}` })),
+      el('div', { class: 'card' },
+        el('h3', null, t('allocForYou', { amount: fmtPi(draft.amount) })),
+        allocationList(draft.amount),
+        el('p', { class: 'small muted', style: 'margin:6px 0 0' }, t('allocNote'))),
+      el('p', { class: 'small muted', style: 'margin:0' }, '✓ ' + t('rulesCheck')),
+      pay,
+      el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => openSheet([
+        el('h2', { class: 'title', id: 'sheetTitle' }, fmtLong(date)),
+        el('p', { class: 'muted', style: 'margin:0' }, fmtWeekday(date)),
+        adoptForm(date, info, draft)]) }, '← ' + t('previewEdit')))]);
   }
 
   // Reserve → Pi payment → server approve → server complete.
@@ -583,7 +671,7 @@
       return out;
     });
   }
-  async function showCertificate(d) {
+  async function drawCertificate(d, preview) {
     const W = 1080; const H = 1350;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
@@ -620,7 +708,19 @@
     x.fillStyle = '#5B5775'; x.font = `400 28px ${sans}`;
     if (d.txid) x.fillText('tx ' + String(d.txid).slice(0, 16) + '…', W / 2, y + 60);
     x.fillText(t('tagline'), W / 2, H - 110);
-    const url = cv.toDataURL('image/png');
+    if (preview) {
+      x.save();
+      x.translate(W / 2, H / 2);
+      x.rotate(-Math.PI / 7);
+      x.fillStyle = 'rgba(75, 63, 216, 0.10)';
+      x.font = `900 150px ${sans}`;
+      x.fillText(t('previewMark'), 0, 0);
+      x.restore();
+    }
+    return cv.toDataURL('image/png');
+  }
+  async function showCertificate(d) {
+    const url = await drawCertificate(d, false);
     openSheet([
       el('h2', { class: 'title', id: 'sheetTitle' }, t('certificate')),
       el('div', { class: 'stack cert' },
@@ -634,7 +734,7 @@
   // ---------- start ----------
   async function init() {
     S.lang = pickLang();
-    try { S.config = (await api('/api/config')); } catch { S.config = { minPrice: 1, maxPrice: 10000, yearMin: new Date().getFullYear() - 10, yearMax: new Date().getFullYear() + 10, limits: { message: 80, question: 60, option: 24, wish: 60 } }; }
+    try { S.config = (await api('/api/config')); } catch { S.config = { minPrice: 1, maxPrice: 10000, yearMin: new Date().getFullYear() - 10, yearMax: new Date().getFullYear() + 10, limits: { message: 80, question: 60, option: 24, wish: 60 }, allocation: [] }; }
     const now = new Date();
     S.calYear = Math.min(Math.max(now.getFullYear(), S.config.yearMin), S.config.yearMax);
     S.calMonth = now.getMonth();
