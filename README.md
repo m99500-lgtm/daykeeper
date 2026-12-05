@@ -91,3 +91,4 @@ Daykeeper lets Pioneers keep a day of the calendar with Pi. Each date of each ye
 3. (0:50–1:50) 달력에서 날짜 고르기 → 금액 직접 정하기 → Pi 결제 → 지킴이 되기
 4. (1:50–2:30) 인증서, 연속 배지, 축하와 질문 투표
 5. (2:30–3:00) 대상(전 세계 파이오니어)과 Pi 활용(로그인, 결제, 블록체인 기록), 규칙(되팔기 없음)
+
