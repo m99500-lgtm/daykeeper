@@ -1,2 +1,1 @@
-Serve a plain-text file at https://daykeeper-navy.vercel.app/validation-key.txt whose entire content is:
 14c89e635be07ce3dfbbf7ed00ee4590130bf5f0b3b8c796b3575066493f1d0c0aee168d8995c64dc63c572754eaf48c338ee32b9d05257a4d6e8df83c55d895
