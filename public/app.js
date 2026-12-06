@@ -181,6 +181,11 @@
     S.view = view;
     document.querySelectorAll('.tabs [role=tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === view)));
     document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + view; });
+    // The tab buttons sit right under the star calendar on Today, and at the top of the other pages.
+    const nav = $('.tabs');
+    if (view === 'today') $('#sky').after(nav); else $('#view-' + view).prepend(nav);
+    const head = $('.top');
+    if (head) document.documentElement.style.setProperty('--head', head.offsetHeight + 'px');
     if (view === 'today') renderToday();
     if (view === 'calendar') renderCalendar();
     if (view === 'mine') renderMine();
