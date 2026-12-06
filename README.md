@@ -1,4 +1,3 @@
-[README.md](https://github.com/user-attachments/files/35914437/README.md)
 # Daykeeper: One date, one keeper.
 
 **Live app:** https://daykeeper-navy.vercel.app (open in Pi Browser to sign in and keep a day)
@@ -14,6 +13,12 @@ A kept day is a keepsake, not an investment: it cannot be resold or transferred 
 - **Keep a day**: pay what you want above the minimum, leave words (80 chars) and an optional poll (2 to 4 choices)
 - **Preview before paying**: see your Today's keeper card, certificate (watermarked) and how your Pi will be used
 - **Keeper benefits**: keeper number, "Kept with N Pi", certificate image, streak badges (silver 2 / gold 5 / legend 10 years in a row), celebrations, wishes, keeper's poll, link to the payment on the Pi blockchain
+- **A year of stars**: every day of the year as a star — gold for kept days, silver for everyone's days
+- **Everyone's days**: New Year's Day (every year), Pi Day and Pi2Day of 2019 can't be kept by one person; anyone keeps them together with one line, and gets a group card with every name
+- **New Year event**: countdown banner through December, group card, fireworks on January 1
+- **Find my birthday stars**: one month-day across every open year, with a share card (nothing is saved)
+- **Time capsule**: a future day's message can stay sealed until that day begins
+- **Share preview**: link cards on X and other apps show the Daykeeper image
 - **Where the Pi goes**: total collected, share per category, real uses recorded with blockchain links (admin only can add records)
 - **Languages**: English by default, Korean when the device language is Korean
 
@@ -72,10 +77,17 @@ Daykeeper는 Pi로 달력의 하루를 입양하는 앱이에요. 날짜 하나�
 - 결제 전 미리 보기: 지킴이 카드, 인증서, 내 Pi가 쓰이는 곳을 먼저 확인
 - 입양자 혜택: 지킴이 번호, 인증서, 연속 지킴 배지, 축하와 질문 투표, 블록체인 기록 링크
 - Pi 사용처 공개: 모인 Pi와 실제 사용 내역을 블록체인 링크와 함께 공개
+- 365개의 별: 한 해의 모든 날을 별로 보여 줘요 (금색은 지킴이, 은색은 모두의 날)
+- 모두의 날: 매년 1월 1일, 2019년 3월 14일·6월 28일은 입양할 수 없고, 누구나 한마디로 함께 지켜요 (단체 기념 카드)
+- 새해 이벤트: 12월 내내 카운트다운, 1월 1일 불꽃놀이
+- 내 생일 별 찾기: 21년 치 내 생일 별과 공유 카드 (생일은 저장 안 함)
+- 타임캡슐: 미래의 날 메시지를 그날까지 잠가 둘 수 있어요
 - 입양한 날은 기념이지 투자가 아니에요. 되팔거나 넘길 수 없고 수익도 없어요.
 
 ### 관리자 메모
 
 - GitHub에 파일을 올릴 때 `public/validation-key.txt`는 덮어쓰지 않기
 - 앱 주소(`daykeeper-navy.vercel.app`)를 바꾸면 Pi 포털에서 도메인 인증을 다시 해야 함
+- 모두의 날을 바꾸려면 `server.js`의 `COMMON_DAYS`와 `public/i18n.js`의 `common_…` 문구를 함께 고치기
+- X 미리보기 이미지는 `public/og.png` (주소가 PiNet으로 바뀌면 `index.html`의 og:image 주소도 바꾸기)
 - 실제로 Pi를 이벤트나 생태계 응원에 쓰면 안내 탭 맨 아래(관리자)에서 사용 기록 남기기

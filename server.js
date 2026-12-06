@@ -63,6 +63,12 @@ function validAmount(n) {
   const v = roundPi(n);
   return Number.isFinite(v) && v >= MIN_PRICE && v <= MAX_PRICE ? v : null;
 }
+// A time-capsule message opens when the date begins anywhere on Earth (UTC+14).
+function opensAt(date) {
+  const [y, m, d] = date.split('-').map(Number);
+  return Date.UTC(y, m - 1, d) - 14 * 3600e3;
+}
+const isFuture = (date) => Date.now() < opensAt(date);
 function commonFor(date) {
   return COMMON_DAYS.find((c) => c.date === date || (c.md && c.md === date.slice(5))) || null;
 }
@@ -97,10 +103,20 @@ const requireUser = wrap(async (req, res, next) => {
   next();
 });
 
-function publicDay(day) {
+function publicDay(day, viewer) {
   if (!day) return null;
   // uid and paymentId stay private; txid is public so anyone can check it on the Pi blockchain.
   const { uid, paymentId, ...rest } = day;
+  if (rest.capsule) {
+    rest.opensAt = opensAt(day.date);
+    const sealed = isFuture(day.date);
+    rest.sealed = sealed;
+    // Until the day comes, only the keeper (and admin) can read the message.
+    if (sealed && !(viewer && (viewer.uid === uid || isAdmin(viewer)))) {
+      rest.message = '';
+      rest.locked = true;
+    }
+  }
   return rest;
 }
 
@@ -124,6 +140,7 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     message: draft.message || '',
     question: draft.question || '',
     options: draft.question ? draft.options || [] : [],
+    capsule: Boolean(draft.capsule),
     serial,
     txid: txid || '',
     paymentId,
@@ -133,6 +150,7 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
   if (set !== 'OK') return finalizeAdoption({ uid, username, date, paymentId, txid, amount });
   await store.pipeline([
     ['HSET', `yearmap:${date.slice(0, 4)}`, date, username],
+    day.capsule ? ['SADD', `capsules:${date.slice(0, 4)}`, date] : ['GET', '__none__'],
     ['SADD', `user:${uid}:days`, date],
     ['SADD', 'keepers', uid],
     ['INCRBY', 'total:pi', String(Math.round(roundPi(amount) * PI_UNIT))],
@@ -219,8 +237,8 @@ app.get('/api/year/:year', wrap(async (req, res) => {
   const y = Number(req.params.year);
   const r = yearRange();
   if (!Number.isInteger(y) || y < r.min || y > r.max) return fail(res, 400, 'year_out_of_range');
-  const flat = await store.cmd('HGETALL', `yearmap:${y}`);
-  res.json({ ok: true, year: y, days: store.hashToObject(flat) });
+  const [flat, capsules] = await store.pipeline([['HGETALL', `yearmap:${y}`], ['SMEMBERS', `capsules:${y}`]]);
+  res.json({ ok: true, year: y, days: store.hashToObject(flat), capsules: (capsules || []).filter(isFuture) });
 }));
 
 // Who keeps the same month-day in every open year (e.g. every March 14 from -10 to +10 years).
@@ -272,7 +290,7 @@ app.get('/api/day/:date', wrap(async (req, res) => {
   const streak = streakFor(keptDates, date);
 
   Object.assign(out, {
-    day: publicDay(day),
+    day: publicDay(day, viewer),
     cheers: Number(cheers || 0),
     tally,
     wishes: publicWishes(viewer),
@@ -302,7 +320,7 @@ app.get('/api/my-days', requireUser, wrap(async (req, res) => {
   const raws = dates.length ? await store.cmd('MGET', ...dates.map((d) => `day:${d}`)) : [];
   const days = raws.map((r) => (r ? JSON.parse(r) : null)).filter(Boolean).map((d) => {
     const streak = streakFor(dates, d.date);
-    return { ...publicDay(d), streak, badge: badgeFor(streak) };
+    return { ...publicDay(d, req.user), streak, badge: badgeFor(streak) };
   });
   res.json({ ok: true, days });
 }));
@@ -325,7 +343,13 @@ app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
   const question = cleanText(req.body.question, LIMITS.question);
   const options = cleanOptions(req.body.options);
   if (question && options.length < 2) return fail(res, 400, 'need_two_options');
-  const draft = { amount, message: cleanText(req.body.message, LIMITS.message), question, options: question ? options : [] };
+  const draft = {
+    amount,
+    message: cleanText(req.body.message, LIMITS.message),
+    question,
+    options: question ? options : [],
+    capsule: Boolean(req.body.capsule) && isFuture(date),
+  };
   await store.setJSON(`draft:${req.user.uid}:${date}`, draft, 'EX', '3600');
   res.json({ ok: true, amount, memo: `Daykeeper: keep ${date}`, metadata: { app: 'daykeeper', date } });
 }));
@@ -370,7 +394,7 @@ app.post('/api/payments/complete', requireUser, wrap(async (req, res) => {
   if (rec.status !== 'completed') await pi.completePayment(paymentId, txid);
   const result = await finalizeAdoption({ uid: req.user.uid, username: req.user.username, date: rec.date, paymentId, txid, amount: rec.amount });
   if (!result.ok) return fail(res, 409, result.error);
-  res.json({ ok: true, day: publicDay(result.day) });
+  res.json({ ok: true, day: publicDay(result.day, req.user) });
 }));
 
 // Called when Pi reports an unfinished payment at login.
@@ -408,9 +432,13 @@ app.put('/api/day/:date', requireUser, wrap(async (req, res) => {
   day.message = cleanText(req.body.message, LIMITS.message);
   day.question = question;
   day.options = question ? options : [];
+  if (typeof req.body.capsule === 'boolean' && isFuture(date)) {
+    day.capsule = req.body.capsule;
+    await store.cmd(day.capsule ? 'SADD' : 'SREM', `capsules:${date.slice(0, 4)}`, date);
+  }
   await store.setJSON(`day:${date}`, day);
   if (changedPoll) await store.cmd('DEL', `votes:${date}`);
-  res.json({ ok: true, day: publicDay(day) });
+  res.json({ ok: true, day: publicDay(day, req.user) });
 }));
 
 app.post('/api/day/:date/cheer', requireUser, wrap(async (req, res) => {
@@ -439,7 +467,11 @@ app.post('/api/day/:date/wish', requireUser, wrap(async (req, res) => {
   const added = await store.cmd('SADD', `wished:${date}`, req.user.uid);
   if (Number(added) === 0) return fail(res, 409, 'already_wished');
   const wish = { id: crypto.randomBytes(6).toString('hex'), uid: req.user.uid, username: req.user.username, text, at: Date.now() };
-  await store.pipeline([['LPUSH', `wishes:${date}`, JSON.stringify(wish)], ['LTRIM', `wishes:${date}`, '0', '199']]);
+  await store.pipeline([
+    ['LPUSH', `wishes:${date}`, JSON.stringify(wish)],
+    ['LTRIM', `wishes:${date}`, '0', '199'],
+    ['SADD', `together:${date}`, req.user.username],
+  ]);
   res.json({ ok: true });
 }));
 
@@ -454,8 +486,17 @@ app.delete('/api/day/:date/wish/:id', requireUser, wrap(async (req, res) => {
   // The day's keeper, an admin, or the person who wrote the wish may remove it.
   const author = JSON.parse(raw).uid;
   if (author !== req.user.uid && !(day && day.uid === req.user.uid) && !isAdmin(req.user)) return fail(res, 403, 'not_owner');
-  await store.pipeline([['LREM', `wishes:${date}`, '0', raw], ['SREM', `wished:${date}`, JSON.parse(raw).uid]]);
+  const w = JSON.parse(raw);
+  await store.pipeline([['LREM', `wishes:${date}`, '0', raw], ['SREM', `wished:${date}`, w.uid], ['SREM', `together:${date}`, w.username]]);
   res.json({ ok: true });
+}));
+
+// Everyone who kept an everyone's day together (names for the group card).
+app.get('/api/day/:date/together', wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!isValidDate(date) || !commonFor(date)) return fail(res, 404, 'not_common');
+  const names = (await store.cmd('SMEMBERS', `together:${date}`)) || [];
+  res.json({ ok: true, date, count: names.length, names: names.sort((a, b) => a.localeCompare(b)).slice(0, 600) });
 }));
 
 // Local testing only: simulates the Pi wallet (disabled whenever PI_API_KEY is set).

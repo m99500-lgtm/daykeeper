@@ -173,6 +173,8 @@
     if (!force && S.yearCache[y]) return S.yearCache[y];
     const r = await api('/api/year/' + y);
     S.yearCache[y] = r.days;
+    S.capsules = S.capsules || {};
+    S.capsules[y] = new Set(r.capsules || []);
     return r.days;
   }
 
@@ -199,6 +201,8 @@
     return (S.config.commonDays || []).find((c) => c.date === date || (c.md && c.md === date.slice(5))) || null;
   }
   function commonName(c) { return t('common_' + c.id); }
+  const isSealedCap = (date) => Boolean(S.capsules && S.capsules[Number(date.slice(0, 4))] && S.capsules[Number(date.slice(0, 4))].has(date));
+  const isFutureDate = (date) => date > localToday();
 
   function badgeChip(badge, streak) {
     if (!badge) return null;
@@ -211,8 +215,11 @@
     return el('div', { class: 'keeper-card' },
       el('div', { class: 'muted small' }, t('keeper')),
       el('div', { class: 'keeper-name' }, '@' + d.username),
-      d.message ? el('p', { class: 'keeper-msg' }, `“${d.message}”`) : null,
+      d.locked
+        ? el('p', { class: 'keeper-msg capsule-msg' }, '🔒 ' + t('capsuleLocked', { date: fmtLong(d.date) }))
+        : d.message ? el('p', { class: 'keeper-msg' }, `“${d.message}”`) : null,
       el('div', { class: 'chips' },
+        d.capsule && !d.locked ? el('span', { class: 'chip capsule-chip' }, d.sealed ? '💌 ' + t('capsuleSealedChip', { date: fmtLong(d.date) }) : '💌 ' + t('capsuleOpenedChip')) : null,
         el('span', { class: 'chip gold' }, '✦ ' + t('keptWith', { amount: fmtPi(d.amount) })),
         el('span', { class: 'chip' }, t('keeperNo', { n: d.serial })),
         badgeChip(info.badge, info.streak),
@@ -243,7 +250,7 @@
         const common = !who && commonOf(date);
         cells.push(el('button', {
           type: 'button',
-          class: 'star' + (who ? ' lit' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : ''),
+          class: 'star' + (who ? ' lit' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : ''),
           style: who || common ? `--tw:${((d * 7 + m * 13) % 30) / 10}s` : null,
           'aria-label': `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`,
           onclick: () => openDay(date),
@@ -265,6 +272,8 @@
 
   async function renderToday() {
     renderSky();
+    renderEvent();
+    renderBirthday();
     const today = localToday();
     const hero = $('#todayHero');
     hero.replaceChildren(
@@ -361,7 +370,7 @@
       const label = `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`;
       cells.push(el('button', {
         type: 'button', role: 'gridcell',
-        class: 'cell' + (who ? ' kept' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' today' : ''),
+        class: 'cell' + (who ? ' kept' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' today' : ''),
         'aria-label': label, onclick: () => openDay(date),
       }, el('span', { class: 'n' }, d), who ? el('span', { class: 'who' }, mine ? '★' : '@' + who) : common ? el('span', { class: 'who' }, t('commonShort')) : null));
     }
@@ -468,6 +477,245 @@
     box.replaceChildren(...parts);
   }
 
+
+  // ---------- New Year event: count down to everyone's New Year's Day ----------
+  function nextNewYear() {
+    const today = localToday();
+    const y = Number(today.slice(0, 4));
+    if (today.slice(5) === '01-01') return { date: today, days: 0 };
+    if (today.slice(5, 7) !== '12') return null; // the banner runs through December
+    const target = `${y + 1}-01-01`;
+    const days = Math.round((toDate(target) - toDate(today)) / 864e5);
+    return { date: target, days };
+  }
+  async function renderEvent() {
+    const box = $('#event');
+    const ny = nextNewYear();
+    if (!ny || Number(ny.date.slice(0, 4)) > S.config.yearMax) { box.hidden = true; return; }
+    let together = 0;
+    try { together = (await api('/api/day/' + ny.date)).together || 0; } catch { /* offline */ }
+    const year = ny.date.slice(0, 4);
+    box.hidden = false;
+    box.replaceChildren(
+      el('div', { class: 'event-glow', 'aria-hidden': 'true' }),
+      el('div', { class: 'event-tag' }, '🎆 ' + t('nyTag')),
+      el('div', { class: 'event-title' }, ny.days === 0 ? t('nyToday', { year }) : t('nyTitle', { year })),
+      ny.days === 0 ? null : el('div', { class: 'event-count' }, el('b', null, 'D-' + ny.days), el('span', null, t('nyLeft'))),
+      el('p', { class: 'event-sub' }, t('nySub', { n: together })),
+      el('div', { class: 'row' },
+        el('button', { class: 'btn btn-gold', type: 'button', onclick: () => openDay(ny.date) }, '🤝 ' + t('commonJoin')),
+        el('button', { class: 'btn btn-ghost-dark', type: 'button', onclick: () => fireworks(4000) }, '🎇 ' + t('nyPreview'))));
+    if (ny.days === 0 && !S.nyShown) { S.nyShown = true; setTimeout(() => fireworks(7000), 600); }
+  }
+
+  // ---------- fireworks (full-screen canvas, ignores taps) ----------
+  function fireworks(ms) {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const old = document.getElementById('fw');
+    if (old) old.remove();
+    const cv = el('canvas', { id: 'fw', class: 'fw', 'aria-hidden': 'true' });
+    document.body.append(cv);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = (cv.width = innerWidth * dpr); const H = (cv.height = innerHeight * dpr);
+    const x = cv.getContext('2d');
+    const colors = ['#F4B740', '#FFE7A8', '#DDE6F5', '#9EF0C0', '#B9B0FF', '#FF9DB5'];
+    const parts = [];
+    const burst = () => {
+      const cx = W * (0.15 + Math.random() * 0.7); const cy = H * (0.12 + Math.random() * 0.4);
+      const col = colors[(Math.random() * colors.length) | 0];
+      for (let i = 0; i < 70; i++) {
+        const a = (Math.PI * 2 * i) / 70; const v = (1.5 + Math.random() * 3.5) * dpr;
+        parts.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, col });
+      }
+    };
+    const end = performance.now() + ms;
+    let next = 0;
+    const tick = (now) => {
+      if (now < end && now > next) { burst(); next = now + 380 + Math.random() * 420; }
+      x.globalCompositeOperation = 'destination-out';
+      x.fillStyle = 'rgba(0,0,0,0.22)'; x.fillRect(0, 0, W, H);
+      x.globalCompositeOperation = 'lighter';
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.05 * dpr; p.vx *= 0.985; p.life -= 0.012;
+        if (p.life <= 0) { parts.splice(i, 1); continue; }
+        x.globalAlpha = p.life; x.fillStyle = p.col;
+        x.beginPath(); x.arc(p.x, p.y, 2.2 * dpr, 0, Math.PI * 2); x.fill();
+      }
+      x.globalAlpha = 1;
+      if (now < end || parts.length) requestAnimationFrame(tick); else cv.remove();
+    };
+    requestAnimationFrame(tick);
+  }
+
+  // ---------- My birthday stars: one month-day across every open year ----------
+  function renderBirthday() {
+    const box = $('#bday');
+    if (box.dataset.ready) return;
+    box.dataset.ready = '1';
+    const mSel = el('select', { id: 'bdM', 'aria-label': t('bdMonth') }, ...Array.from({ length: 12 }, (_, i) =>
+      el('option', { value: i + 1 }, new Intl.DateTimeFormat(S.lang, { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2020, i, 1))))));
+    const dSel = el('select', { id: 'bdD', 'aria-label': t('bdDay') });
+    const fillDays = () => {
+      const n = new Date(Date.UTC(2020, Number(mSel.value), 0)).getUTCDate(); // 2020 is a leap year, so Feb 29 is offered
+      const keep = Math.min(Number(dSel.value || 1), n);
+      dSel.replaceChildren(...Array.from({ length: n }, (_, i) => el('option', { value: i + 1, selected: i + 1 === keep }, t('bdDayN', { n: i + 1 }))));
+    };
+    mSel.addEventListener('change', fillDays);
+    fillDays();
+    const out = el('div', { class: 'bd-out', 'aria-live': 'polite' });
+    box.replaceChildren(
+      el('h2', null, '🎂 ' + t('bdTitle')),
+      el('p', { class: 'muted small', style: 'margin:0 0 8px' }, t('bdSub')),
+      el('form', { class: 'bd-form', onsubmit: (e) => { e.preventDefault(); findBirthday(Number(mSel.value), Number(dSel.value), out); } },
+        mSel, dSel, el('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, '✦ ' + t('bdFind'))),
+      out);
+  }
+
+  async function findBirthday(m, d, out) {
+    const md = `${pad(m)}-${pad(d)}`;
+    let r;
+    try { r = await api('/api/same-day/' + md); } catch (e) { toast(errText(e.code)); return; }
+    const today = localToday();
+    const years = Object.keys(r.years).map(Number).sort((a, b) => a - b);
+    const kept = years.filter((y) => r.years[y]).length;
+    const mineN = years.filter((y) => S.myDates.has(`${y}-${md}`)).length;
+    const free = years.filter((y) => !r.years[y] && !commonOf(`${y}-${md}`)).length;
+    const stars = years.map((y) => {
+      const date = `${y}-${md}`;
+      const who = r.years[y]; const common = !who && commonOf(date); const mine = S.myDates.has(date);
+      return el('button', {
+        type: 'button', class: 'bd-star' + (who ? ' lit' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date.slice(0, 4) === today.slice(0, 4) ? ' now' : ''),
+        'aria-label': `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`,
+        onclick: () => openDay(date),
+      }, el('i', { 'aria-hidden': 'true' }), el('span', null, String(y).slice(2)));
+    });
+    const label = new Intl.DateTimeFormat(S.lang, { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(2020, m - 1, d)));
+    out.replaceChildren(
+      el('div', { class: 'bd-sky' },
+        el('div', { class: 'bd-head' }, el('b', null, label), el('span', null, t('bdCount', { total: years.length, n: kept }))),
+        el('div', { class: 'bd-stars' }, ...stars),
+        el('p', { class: 'bd-hint' }, mineN ? t('bdMine', { n: mineN }) : free ? t('bdFree', { n: free }) : t('bdAllKept'))),
+      el('button', { class: 'btn btn-gold btn-block', type: 'button', style: 'margin-top:10px', onclick: async () => {
+        const url = await drawBirthdayCard(label, md, years, r.years, kept);
+        showImage(t('bdCardTitle'), url, `daykeeper-birthday-${md}.png`, t('bdShareText', { date: label }));
+      } }, '🖼 ' + t('bdCardBtn')));
+  }
+
+  // ---------- shareable images ----------
+  function starAt(x, cx, cy, r, fill, glow) {
+    x.save();
+    x.shadowColor = glow; x.shadowBlur = r * 2.2;
+    x.fillStyle = fill; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill();
+    x.restore();
+  }
+  function skyBackground(x, W, H) {
+    const g = x.createRadialGradient(W / 2, 0, 10, W / 2, H * 0.3, H);
+    g.addColorStop(0, '#3A2F8F'); g.addColorStop(0.45, '#221C55'); g.addColorStop(1, '#120F2E');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 140; i++) { // faint background stars, same every time
+      const sx = (i * 997) % W; const sy = (i * 571) % H;
+      x.fillStyle = `rgba(255,255,255,${0.08 + ((i * 37) % 10) / 60})`;
+      x.beginPath(); x.arc(sx, sy, 1.2 + (i % 3) * 0.6, 0, Math.PI * 2); x.fill();
+    }
+  }
+  async function drawBirthdayCard(label, md, years, owners, kept) {
+    const W = 1080; const H = 1080;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d');
+    const serif = 'Georgia, "Noto Serif KR", serif'; const sans = 'system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+    skyBackground(x, W, H);
+    const logo = await loadImg('/logo-400.png');
+    if (logo) x.drawImage(logo, W / 2 - 50, 70, 100, 100);
+    x.textAlign = 'center';
+    x.fillStyle = 'rgba(255,255,255,.7)'; x.font = `700 30px ${sans}`; x.fillText('DAYKEEPER', W / 2, 215);
+    x.fillStyle = '#FFE7A8'; x.font = `700 64px ${serif}`; x.fillText(t('bdCardHead'), W / 2, 305);
+    x.fillStyle = '#fff'; x.font = `800 92px ${serif}`; x.fillText(label, W / 2, 410);
+    // 21 stars on an arc, one per year
+    const n = years.length; const cx = W / 2; const cy = 985; const R = 450;
+    years.forEach((y, i) => {
+      const a = Math.PI + (Math.PI * (i + 0.5)) / n;
+      const sx = cx + Math.cos(a) * R; const sy = cy + Math.sin(a) * R * 0.62;
+      const date = `${y}-${md}`;
+      const who = owners[y]; const common = !who && commonOf(date); const mine = S.myDates.has(date);
+      if (mine) starAt(x, sx, sy, 17, '#FFE7A8', '#FFFFFF');
+      else if (who) starAt(x, sx, sy, 14, '#F4B740', '#F4B740');
+      else if (common) starAt(x, sx, sy, 14, '#DDE6F5', '#C8DAFF');
+      else starAt(x, sx, sy, 9, 'rgba(255,255,255,.35)', 'rgba(255,255,255,0)');
+      x.fillStyle = 'rgba(255,255,255,.6)'; x.font = `600 22px ${sans}`;
+      x.fillText(String(y).slice(2), sx, sy + 44);
+    });
+    x.fillStyle = '#fff'; x.font = `600 40px ${sans}`;
+    x.fillText(t('bdCount', { total: n, n: kept }), W / 2, 500);
+    x.fillStyle = 'rgba(255,255,255,.75)'; x.font = `400 30px ${sans}`;
+    x.fillText(t('bdCardFoot'), W / 2, 552);
+    x.fillStyle = 'rgba(255,255,255,.55)'; x.font = `600 26px ${sans}`;
+    x.fillText(location.host, W / 2, H - 40);
+    return cv.toDataURL('image/png');
+  }
+
+  async function drawGroupCard(date, common, names) {
+    const W = 1080; const H = 1350;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d');
+    const serif = 'Georgia, "Noto Serif KR", serif'; const sans = 'system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+    skyBackground(x, W, H);
+    x.strokeStyle = 'rgba(221,230,245,.7)'; x.lineWidth = 3; x.strokeRect(46, 46, W - 92, H - 92);
+    const logo = await loadImg('/logo-400.png');
+    if (logo) x.drawImage(logo, W / 2 - 50, 90, 100, 100);
+    x.textAlign = 'center';
+    x.fillStyle = '#DDE6F5'; x.font = `700 30px ${sans}`; x.fillText('✧ ' + t('commonTitle').toUpperCase() + ' ✧', W / 2, 240);
+    x.fillStyle = '#fff'; x.font = `800 76px ${serif}`; x.fillText(commonName(common), W / 2, 330);
+    x.fillStyle = '#FFE7A8'; x.font = `600 44px ${serif}`; x.fillText(fmtLong(date), W / 2, 395);
+    x.fillStyle = 'rgba(255,255,255,.85)'; x.font = `600 36px ${sans}`;
+    x.fillText(t('groupKept', { n: names.length }), W / 2, 470);
+    // names as a field of small stars
+    x.font = `600 26px ${sans}`;
+    const shown = names.slice(0, 150);
+    const lines = []; let line = '';
+    shown.forEach((nm) => {
+      const piece = '✦ @' + nm + '   ';
+      if (x.measureText(line + piece).width > W - 180) { lines.push(line); line = ''; }
+      line += piece;
+    });
+    if (line) lines.push(line);
+    let y = 545;
+    const maxLines = 22;
+    lines.slice(0, maxLines).forEach((l, i) => { x.fillStyle = i % 2 ? '#DDE6F5' : '#FFE7A8'; x.fillText(l.trim(), W / 2, y); y += 36; });
+    if (lines.length > maxLines || names.length > shown.length) {
+      x.fillStyle = 'rgba(255,255,255,.7)'; x.fillText(t('groupMore'), W / 2, y + 10);
+    }
+    if (!names.length) { x.fillStyle = 'rgba(255,255,255,.75)'; x.font = `400 32px ${sans}`; x.fillText(t('groupEmpty'), W / 2, 600); }
+    x.fillStyle = 'rgba(255,255,255,.6)'; x.font = `400 28px ${sans}`;
+    x.fillText(t('tagline') + '  ·  ' + location.host, W / 2, H - 90);
+    return cv.toDataURL('image/png');
+  }
+  async function showGroupCard(date, common) {
+    let names = [];
+    try { names = (await api(`/api/day/${date}/together`)).names; } catch (e) { toast(errText(e.code)); return; }
+    const url = await drawGroupCard(date, common, names);
+    showImage(t('groupCardBtn'), url, `daykeeper-together-${date}.png`, t('groupShareText', { name: commonName(common) }), () => openDay(date));
+  }
+
+  // Show an image with share / save buttons.
+  function showImage(title, url, filename, text, back) {
+    const share = el('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: async () => {
+      try {
+        const blob = await (await fetch(url)).blob();
+        const file = new File([blob], filename, { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text }); return; }
+      } catch { /* fall through to download */ }
+      const a = el('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove();
+    } }, '📤 ' + t('shareSave'));
+    openSheet([
+      el('h2', { class: 'title', id: 'sheetTitle' }, title),
+      el('div', { class: 'stack cert' },
+        el('img', { src: url, alt: title }),
+        share,
+        el('p', { class: 'muted small', style: 'margin:0' }, t('shareHint')),
+        back ? el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: back }, '← ' + t('goBack')) : null)]);
+  }
+
   // ---------- day sheet ----------
   let lastFocus = null;
   function openSheet(children) {
@@ -511,7 +759,8 @@
     return el('div', { class: 'stack' },
       commonCard(info.common, info.together),
       el('p', { class: 'card small', style: 'margin:0' }, t('commonRule')),
-      wishSection(date, info, { title: t('commonWishTitle'), ph: t('commonWishPh'), empty: t('commonNoWishes') }));
+      wishSection(date, info, { title: t('commonWishTitle'), ph: t('commonWishPh'), empty: t('commonNoWishes'), common: true }),
+      el('button', { class: 'btn btn-silver btn-block', type: 'button', onclick: () => showGroupCard(date, info.common) }, '🖼 ' + t('groupCardBtn')));
   }
 
   function wishSection(date, info, txt) {
@@ -521,7 +770,12 @@
       e.preventDefault();
       if (!wishInput.value.trim()) return;
       if (!(await ensureLogin())) return;
-      try { await api(`/api/day/${date}/wish`, { method: 'POST', body: { text: wishInput.value } }); toast(t('wishDone')); openDay(date); } catch (er) { toast(errText(er.code)); }
+      try {
+        await api(`/api/day/${date}/wish`, { method: 'POST', body: { text: wishInput.value } });
+        toast(txt.common ? t('commonWishDone') : t('wishDone'));
+        if (txt.common) fireworks(4500);
+        openDay(date);
+      } catch (er) { toast(errText(er.code)); }
     } }, wishInput, el('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, t('send')));
     return el('div', { class: 'card' },
       el('h3', null, txt.title),
@@ -545,6 +799,9 @@
     const q = el('input', { id: 'q', type: 'text', maxlength: c.limits.question, placeholder: t('questionPh'), value: d0.question || '' });
     const opts = [1, 2, 3, 4].map((n) => el('input', { type: 'text', maxlength: c.limits.option, 'aria-label': t('optionLabel', { n }), placeholder: t('optionLabel', { n }), value: (d0.options || [])[n - 1] || '' }));
     const agree = el('input', { id: 'agree', type: 'checkbox', checked: Boolean(d0.agreed) });
+    const capsule = el('input', { id: 'capsule', type: 'checkbox', checked: Boolean(d0.capsule) });
+    const capsuleBox = isFutureDate(date) ? el('label', { class: 'check capsule-box', for: 'capsule' }, capsule,
+      el('span', null, el('b', null, '💌 ' + t('capsuleLabel')), el('br'), el('small', { class: 'muted' }, t('capsuleHelp', { date: fmtLong(date) })))) : null;
     const submit = el('button', { class: 'btn btn-primary btn-block', type: 'submit', disabled: true }, '👁 ' + t('previewBtn'));
     const sync = () => {
       const v = Number(amount.value);
@@ -561,7 +818,7 @@
       const question = q.value.trim();
       const options = question ? opts.map((o) => o.value.trim()).filter(Boolean) : [];
       if (question && options.length < 2) { toast(errText('need_two_options')); return; }
-      showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true });
+      showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true, capsule: Boolean(capsuleBox && capsule.checked) });
     } },
       el('p', { class: 'card', style: 'margin:0' }, '✦ ' + t('waiting')),
       el('div', { class: 'field' },
@@ -570,6 +827,7 @@
         el('div', { class: 'quick' }, ...quick),
         el('small', { id: 'amtHelp', class: 'muted' }, t('amountHelp', { min: minS }))),
       el('div', { class: 'field' }, el('label', { for: 'msg' }, t('messageLabel')), msg, msgCount),
+      capsuleBox,
       el('details', { class: 'q', open: Boolean(d0.question) }, el('summary', null, t('addQuestion')),
         el('div', { class: 'field' }, el('label', { for: 'q' }, t('questionLabel')), q),
         el('div', { class: 'opts' }, ...opts)),
@@ -596,7 +854,7 @@
     let nextNo = '?';
     try { const s = await api('/api/stats'); nextNo = s.daysKept + 1; } catch { /* keep ? */ }
     const name = S.user ? S.user.username : t('previewYou');
-    const fake = { date, username: name, amount: draft.amount, message: draft.message, serial: nextNo };
+    const fake = { date, username: name, amount: draft.amount, message: draft.message, serial: nextNo, capsule: draft.capsule, sealed: draft.capsule };
     const cert = await drawCertificate({ ...fake, streak: 1, badge: null, txid: '' }, true);
     const pay = el('button', { class: 'btn btn-primary btn-block', type: 'button' }, t('keepFor', { amount: fmtPi(draft.amount) }));
     pay.addEventListener('click', async () => {
@@ -717,17 +975,24 @@
     const msg = el('textarea', { id: 'emsg', maxlength: c.limits.message }, d.message || '');
     const q = el('input', { id: 'eq', type: 'text', maxlength: c.limits.question, value: d.question || '' });
     const opts = [0, 1, 2, 3].map((i) => el('input', { type: 'text', maxlength: c.limits.option, value: (d.options || [])[i] || '', 'aria-label': t('optionLabel', { n: i + 1 }), placeholder: t('optionLabel', { n: i + 1 }) }));
+    const cap = el('input', { id: 'ecap', type: 'checkbox', checked: Boolean(d.capsule) });
+    const capBox = isFutureDate(date) ? el('label', { class: 'check capsule-box', for: 'ecap' }, cap,
+      el('span', null, el('b', null, '💌 ' + t('capsuleLabel')), el('br'), el('small', { class: 'muted' }, t('capsuleHelp', { date: fmtLong(date) })))) : null;
     openSheet([
       el('h2', { class: 'title', id: 'sheetTitle' }, fmtLong(date)),
       el('form', { class: 'stack', onsubmit: async (e) => {
         e.preventDefault();
         const question = q.value.trim();
         try {
-          await api('/api/day/' + date, { method: 'PUT', body: { message: msg.value, question, options: question ? opts.map((o) => o.value.trim()).filter(Boolean) : [] } });
+          const body = { message: msg.value, question, options: question ? opts.map((o) => o.value.trim()).filter(Boolean) : [] };
+          if (capBox) body.capsule = cap.checked;
+          await api('/api/day/' + date, { method: 'PUT', body });
+          S.yearCache = {};
           openDay(date);
         } catch (er) { toast(errText(er.code)); }
       } },
         el('div', { class: 'field' }, el('label', { for: 'emsg' }, t('messageLabel')), msg),
+        capBox,
         el('div', { class: 'field' }, el('label', { for: 'eq' }, t('questionLabel')), q),
         el('div', { class: 'opts', style: 'display:grid;grid-template-columns:1fr 1fr;gap:6px' }, ...opts),
         el('div', { class: 'row' },

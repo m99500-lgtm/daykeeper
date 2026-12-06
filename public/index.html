@@ -6,6 +6,17 @@
   <title>Daykeeper — One date, one keeper</title>
   <meta name="description" content="Keep a day of the calendar with Pi. Birthdays, anniversaries, the day you joined Pi — one date, one keeper.">
   <meta name="theme-color" content="#2B2466">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Daykeeper">
+  <meta property="og:title" content="Daykeeper — One date, one keeper">
+  <meta property="og:description" content="Keep a day of the calendar with Pi. 365 stars a year — which one is yours?">
+  <meta property="og:image" content="https://daykeeper-navy.vercel.app/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Daykeeper — One date, one keeper">
+  <meta name="twitter:description" content="Keep a day of the calendar with Pi. 365 stars a year — which one is yours?">
+  <meta name="twitter:image" content="https://daykeeper-navy.vercel.app/og.png">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="stylesheet" href="/styles.css">
@@ -36,6 +47,7 @@
     <!-- TODAY -->
     <section id="view-today" class="view" role="tabpanel" aria-labelledby="tab-today">
       <div id="sky" class="sky"></div>
+      <div id="event" class="event" hidden></div>
       <div id="todayHero" class="hero card"></div>
       <div class="stats" id="stats" aria-live="polite"></div>
       <div class="card">
@@ -43,6 +55,7 @@
         <p class="muted small" data-t="sameDaySub"></p>
         <div id="sameDay" class="year-strip"></div>
       </div>
+      <div id="bday" class="card"></div>
       <div class="card">
         <h2 data-t="weekTitle"></h2>
         <ul id="weekList" class="list"></ul>
