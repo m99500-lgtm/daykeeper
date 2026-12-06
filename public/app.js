@@ -11,6 +11,7 @@
     view: 'today',
     calYear: 0,
     calMonth: 0, // 0-11
+    skyYear: 0,
     yearCache: {},
     myDates: new Set(),
     pendingIncomplete: null,
@@ -188,6 +189,12 @@
   }
   function refreshAll() { S.yearCache = {}; show(S.view); }
 
+  // Everyone's days (set on the server): nobody keeps them, anyone can leave a wish.
+  function commonOf(date) {
+    return (S.config.commonDays || []).find((c) => c.date === date || (c.md && c.md === date.slice(5))) || null;
+  }
+  function commonName(c) { return t('common_' + c.id); }
+
   function badgeChip(badge, streak) {
     if (!badge) return null;
     const label = { silver: t('badgeSilver'), gold: t('badgeGold'), legend: t('badgeLegend') }[badge];
@@ -207,7 +214,52 @@
         el('span', { class: 'chip' }, '🎉 ' + t('cheers', { n: info.cheers }))));
   }
 
+  // ---------- "A year of stars": every day of the year as a star ----------
+  async function renderSky() {
+    const box = $('#sky');
+    const y = S.skyYear;
+    const { yearMin, yearMax } = S.config;
+    let map = {};
+    try { map = await yearMap(y); } catch { /* offline */ }
+    if (S.skyYear !== y) return;
+    const today = localToday();
+    const isLeap = new Date(Date.UTC(y, 1, 29)).getUTCMonth() === 1;
+    const total = isLeap ? 366 : 365;
+    const kept = Object.keys(map).length;
+    const rows = [];
+    for (let m = 0; m < 12; m++) {
+      const days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      const cells = [el('span', { class: 'sky-m', 'aria-hidden': 'true' }, String(m + 1))];
+      for (let d = 1; d <= 31; d++) {
+        if (d > days) { cells.push(el('span', { class: 'star void', 'aria-hidden': 'true' })); continue; }
+        const date = iso(y, m, d);
+        const who = map[date];
+        const mine = S.myDates.has(date);
+        const common = !who && commonOf(date);
+        cells.push(el('button', {
+          type: 'button',
+          class: 'star' + (who ? ' lit' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : ''),
+          style: who || common ? `--tw:${((d * 7 + m * 13) % 30) / 10}s` : null,
+          'aria-label': `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`,
+          onclick: () => openDay(date),
+        }));
+      }
+      rows.push(el('div', { class: 'sky-row' }, ...cells));
+    }
+    box.replaceChildren(
+      el('div', { class: 'sky-head' },
+        el('button', { class: 'sky-nav', type: 'button', disabled: y <= yearMin, 'aria-label': t('prevYear'), onclick: () => { S.skyYear--; renderSky(); } }, '‹'),
+        el('div', { class: 'sky-title' },
+          el('b', null, String(y)),
+          el('span', null, t('skyCount', { n: kept, total })),
+          el('span', { class: 'sky-live' }, el('i', { 'aria-hidden': 'true' }), t('skyLive'))),
+        el('button', { class: 'sky-nav', type: 'button', disabled: y >= yearMax, 'aria-label': t('nextYear'), onclick: () => { S.skyYear++; renderSky(); } }, '›')),
+      el('div', { class: 'sky-grid', role: 'group', 'aria-label': t('skyTitle', { year: y }) }, ...rows),
+      el('p', { class: 'sky-hint' }, t('skyHint')));
+  }
+
   async function renderToday() {
+    renderSky();
     const today = localToday();
     const hero = $('#todayHero');
     hero.replaceChildren(
@@ -216,7 +268,10 @@
       el('p', { class: 'weekday' }, fmtWeekday(today)));
     try {
       const info = await api('/api/day/' + today);
-      if (info.kept) {
+      if (!info.kept && info.common) {
+        hero.append(commonCard(info.common, info.together),
+          el('button', { class: 'btn btn-silver btn-block', type: 'button', style: 'margin-top:10px', onclick: () => openDay(today) }, '🤝 ' + t('commonJoin')));
+      } else if (info.kept) {
         hero.append(el('p', { class: 'eyebrow' }, '☀ ' + t('todayKeptBy')), keeperCard(info),
           el('button', { class: 'btn btn-ghost btn-block', type: 'button', style: 'margin-top:10px', onclick: () => openDay(today) }, t('open')));
       } else {
@@ -238,8 +293,8 @@
         const mine = S.myDates.has(date);
         return el('button', {
           type: 'button',
-          class: 'year-pill' + (name ? ' kept' : '') + (mine ? ' mine' : '') + (Number(y) === nowY ? ' now' : ''),
-          'aria-label': `${fmtLong(date)} — ${name ? t('cellKept', { name }) : t('cellFree')}`,
+          class: 'year-pill' + (name ? ' kept' : '') + (!name && commonOf(date) ? ' common' : '') + (mine ? ' mine' : '') + (Number(y) === nowY ? ' now' : ''),
+          'aria-label': `${fmtLong(date)} — ${name ? t('cellKept', { name }) : commonOf(date) ? t('cellCommon', { name: commonName(commonOf(date)) }) : t('cellFree')}`,
           onclick: () => openDay(date),
         }, y);
       });
@@ -297,12 +352,13 @@
       const who = map[date];
       const mine = S.myDates.has(date);
       if (who) keptN++;
-      const label = `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : t('cellFree')}`;
+      const common = !who && commonOf(date);
+      const label = `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`;
       cells.push(el('button', {
         type: 'button', role: 'gridcell',
-        class: 'cell' + (who ? ' kept' : '') + (mine ? ' mine' : '') + (date === today ? ' today' : ''),
+        class: 'cell' + (who ? ' kept' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' today' : ''),
         'aria-label': label, onclick: () => openDay(date),
-      }, el('span', { class: 'n' }, d), who ? el('span', { class: 'who' }, mine ? '★' : '@' + who) : null));
+      }, el('span', { class: 'n' }, d), who ? el('span', { class: 'who' }, mine ? '★' : '@' + who) : common ? el('span', { class: 'who' }, t('commonShort')) : null));
     }
     $('#grid').replaceChildren(...cells);
     $('#keptCount').textContent = t('keptCount', { n: keptN, total });
@@ -429,8 +485,47 @@
       el('h2', { class: 'title', id: 'sheetTitle' }, fmtLong(date)),
       el('p', { class: 'muted', style: 'margin:0' }, fmtWeekday(date)),
     ];
-    if (!info.kept) openSheet([...head, adoptForm(date, info)]);
+    if (!info.kept && info.common) openSheet([...head, commonView(date, info)]);
+    else if (!info.kept) openSheet([...head, adoptForm(date, info)]);
     else openSheet([...head, keptView(date, info)]);
+  }
+
+  // The silver card for an everyone's day.
+  function commonCard(c, together) {
+    return el('div', { class: 'common-card' },
+      el('div', { class: 'common-icon', 'aria-hidden': 'true' }, c.icon),
+      el('div', { class: 'common-eyebrow' }, '✧ ' + t('commonTitle') + ' ✧'),
+      el('div', { class: 'common-name' }, commonName(c)),
+      el('p', { class: 'common-why' }, t('commonWhy_' + c.id)),
+      el('div', { class: 'chips', style: 'justify-content:center' },
+        el('span', { class: 'chip silver-chip' }, c.md ? t('commonEvery') : t('commonOnce')),
+        together === undefined ? null : el('span', { class: 'chip silver-chip' }, '🤝 ' + t('commonTogether', { n: together }))));
+  }
+
+  function commonView(date, info) {
+    return el('div', { class: 'stack' },
+      commonCard(info.common, info.together),
+      el('p', { class: 'card small', style: 'margin:0' }, t('commonRule')),
+      wishSection(date, info, { title: t('commonWishTitle'), ph: t('commonWishPh'), empty: t('commonNoWishes') }));
+  }
+
+  function wishSection(date, info, txt) {
+    const v = info.viewer || {};
+    const wishInput = el('input', { type: 'text', maxlength: S.config.limits.wish, placeholder: txt.ph, 'aria-label': txt.ph });
+    const wishForm = v.wished ? el('p', { class: 'muted small' }, t('wishOnce')) : el('form', { class: 'wish-form', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!wishInput.value.trim()) return;
+      if (!(await ensureLogin())) return;
+      try { await api(`/api/day/${date}/wish`, { method: 'POST', body: { text: wishInput.value } }); toast(t('wishDone')); openDay(date); } catch (er) { toast(errText(er.code)); }
+    } }, wishInput, el('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, t('send')));
+    return el('div', { class: 'card' },
+      el('h3', null, txt.title),
+      wishForm,
+      info.wishes.length ? el('ul', { class: 'wishes' }, ...info.wishes.map((w) => el('li', null,
+        el('div', null, el('b', null, '@' + w.username), w.text),
+        (v.isOwner || v.isAdmin || w.mine) ? el('button', { class: 'link-btn', type: 'button', onclick: async () => {
+          try { await api(`/api/day/${date}/wish/${w.id}`, { method: 'DELETE' }); openDay(date); } catch (e) { toast(errText(e.code)); }
+        } }, t('delete')) : null))) : el('p', { class: 'muted small' }, txt.empty));
   }
 
   function adoptForm(date, info, init) {
@@ -573,6 +668,7 @@
     const d = info.day;
     const v = info.viewer || {};
     const parts = [keeperCard(info)];
+    if (info.common) parts.unshift(el('p', { class: 'small muted', style: 'margin:0' }, `✧ ${t('commonTitle')} · ${commonName(info.common)} — ${t('commonKeptBefore')}`));
 
     // celebrate
     const cheerBtn = el('button', { class: 'btn ' + (v.cheered ? 'btn-ghost' : 'btn-gold') + ' btn-block', type: 'button', disabled: v.cheered, onclick: async () => {
@@ -597,21 +693,7 @@
     }
 
     // wishes
-    const wishInput = el('input', { type: 'text', maxlength: S.config.limits.wish, placeholder: t('wishPh'), 'aria-label': t('wishPh') });
-    const wishForm = v.wished ? el('p', { class: 'muted small' }, t('wishOnce')) : el('form', { class: 'wish-form', onsubmit: async (e) => {
-      e.preventDefault();
-      if (!wishInput.value.trim()) return;
-      if (!(await ensureLogin())) return;
-      try { await api(`/api/day/${date}/wish`, { method: 'POST', body: { text: wishInput.value } }); toast(t('wishDone')); openDay(date); } catch (er) { toast(errText(er.code)); }
-    } }, wishInput, el('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, t('send')));
-    parts.push(el('div', { class: 'card' },
-      el('h3', null, t('wishesTitle')),
-      wishForm,
-      info.wishes.length ? el('ul', { class: 'wishes' }, ...info.wishes.map((w) => el('li', null,
-        el('div', null, el('b', null, '@' + w.username), w.text),
-        (v.isOwner || v.isAdmin) ? el('button', { class: 'link-btn', type: 'button', onclick: async () => {
-          try { await api(`/api/day/${date}/wish/${w.id}`, { method: 'DELETE' }); openDay(date); } catch (e) { toast(errText(e.code)); }
-        } }, t('delete')) : null))) : el('p', { class: 'muted small' }, t('noWishes'))));
+    parts.push(wishSection(date, info, { title: t('wishesTitle'), ph: t('wishPh'), empty: t('noWishes') }));
 
     // owner tools
     if (v.isOwner || v.isAdmin) {
@@ -734,10 +816,11 @@
   // ---------- start ----------
   async function init() {
     S.lang = pickLang();
-    try { S.config = (await api('/api/config')); } catch { S.config = { minPrice: 1, maxPrice: 10000, yearMin: new Date().getFullYear() - 10, yearMax: new Date().getFullYear() + 10, limits: { message: 80, question: 60, option: 24, wish: 60 }, allocation: [] }; }
+    try { S.config = (await api('/api/config')); } catch { S.config = { minPrice: 1, maxPrice: 10000, yearMin: new Date().getFullYear() - 10, yearMax: new Date().getFullYear() + 10, limits: { message: 80, question: 60, option: 24, wish: 60 }, allocation: [], commonDays: [] }; }
     const now = new Date();
     S.calYear = Math.min(Math.max(now.getFullYear(), S.config.yearMin), S.config.yearMax);
     S.calMonth = now.getMonth();
+    S.skyYear = S.calYear;
     applyStatic();
 
     if (window.Pi && !S.config.devMode) {

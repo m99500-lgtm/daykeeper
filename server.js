@@ -23,6 +23,13 @@ const ALLOCATION = [
   { key: 'ecosystem', pct: Number(process.env.ALLOC_ECOSYSTEM || 20) },
 ];
 const PI_UNIT = 1e7; // totals are stored as whole numbers of 0.0000001 Pi
+// "Everyone's days": nobody can keep these; anyone can leave a wish instead.
+// `md` repeats every year, `date` is that one day only. Names and reasons live in public/i18n.js.
+const COMMON_DAYS = [
+  { id: 'newyear', md: '01-01', icon: '🌅' },
+  { id: 'piday', date: '2019-03-14', icon: 'π' },
+  { id: 'pi2day', date: '2019-06-28', icon: 'π' },
+];
 
 // ---------- helpers ----------
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -55,6 +62,9 @@ function roundPi(n) {
 function validAmount(n) {
   const v = roundPi(n);
   return Number.isFinite(v) && v >= MIN_PRICE && v <= MAX_PRICE ? v : null;
+}
+function commonFor(date) {
+  return COMMON_DAYS.find((c) => c.date === date || (c.md && c.md === date.slice(5))) || null;
 }
 const isAdmin = (user) => Boolean(user && ADMINS.includes(String(user.username).toLowerCase()));
 
@@ -145,6 +155,7 @@ app.get('/api/config', (req, res) => {
     devMode: pi.FAKE,
     limits: LIMITS,
     allocation: ALLOCATION,
+    commonDays: COMMON_DAYS,
   });
 });
 
@@ -237,7 +248,21 @@ app.get('/api/day/:date', wrap(async (req, res) => {
     ['LRANGE', `wishes:${date}`, '0', '49'],
   ]);
   const day = dayRaw ? JSON.parse(dayRaw) : null;
-  const out = { ok: true, date, kept: Boolean(day), reserved: !day && Boolean(lock) };
+  const common = commonFor(date);
+  const out = { ok: true, date, kept: Boolean(day), reserved: !day && Boolean(lock), common };
+  const wishes = (wishesRaw || []).map((w) => { try { return JSON.parse(w); } catch { return null; } }).filter(Boolean);
+  const publicWishes = (viewer) => wishes.map(({ uid, ...w }) => ({ ...w, mine: Boolean(viewer && viewer.uid === uid) }));
+
+  // An everyone's day with no keeper: open to wishes from all.
+  if (!day && common) {
+    const [together, wished] = await store.pipeline([
+      ['SCARD', `wished:${date}`],
+      viewer ? ['SISMEMBER', `wished:${date}`, viewer.uid] : ['GET', '__none__'],
+    ]);
+    Object.assign(out, { together: Number(together || 0), wishes: publicWishes(viewer) });
+    if (viewer) out.viewer = { isAdmin: isAdmin(viewer), wished: Boolean(Number(wished)) };
+    return res.json(out);
+  }
   if (!day) return res.json(out);
 
   const votes = store.hashToObject(votesFlat);
@@ -250,7 +275,7 @@ app.get('/api/day/:date', wrap(async (req, res) => {
     day: publicDay(day),
     cheers: Number(cheers || 0),
     tally,
-    wishes: (wishesRaw || []).map((w) => { try { const o = JSON.parse(w); delete o.uid; return o; } catch { return null; } }).filter(Boolean),
+    wishes: publicWishes(viewer),
     streak,
     badge: badgeFor(streak),
     keeperDaysTotal: keptDates.length,
@@ -289,6 +314,7 @@ app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
   const amount = validAmount(req.body.amount);
   if (amount === null) return fail(res, 400, 'invalid_amount', { minPrice: MIN_PRICE, maxPrice: MAX_PRICE });
   if (await store.cmd('GET', `day:${date}`)) return fail(res, 409, 'already_kept');
+  if (commonFor(date)) return fail(res, 403, 'common_day');
 
   const got = await store.cmd('SET', `lock:${date}`, req.user.uid, 'NX', 'EX', '600');
   if (got !== 'OK') {
@@ -406,7 +432,8 @@ app.post('/api/day/:date/vote', requireUser, wrap(async (req, res) => {
 
 app.post('/api/day/:date/wish', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
-  if (!isValidDate(date) || !(await store.cmd('GET', `day:${date}`))) return fail(res, 404, 'not_kept');
+  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!commonFor(date) && !(await store.cmd('GET', `day:${date}`))) return fail(res, 404, 'not_kept');
   const text = cleanText(req.body && req.body.text, LIMITS.wish);
   if (!text) return fail(res, 400, 'empty_wish');
   const added = await store.cmd('SADD', `wished:${date}`, req.user.uid);
@@ -420,11 +447,13 @@ app.delete('/api/day/:date/wish/:id', requireUser, wrap(async (req, res) => {
   const { date, id } = req.params;
   if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
   const day = await store.getJSON(`day:${date}`);
-  if (!day) return fail(res, 404, 'not_kept');
-  if (day.uid !== req.user.uid && !isAdmin(req.user)) return fail(res, 403, 'not_owner');
+  if (!day && !commonFor(date)) return fail(res, 404, 'not_kept');
   const all = await store.cmd('LRANGE', `wishes:${date}`, '0', '-1');
   const raw = all.find((w) => { try { return JSON.parse(w).id === id; } catch { return false; } });
   if (!raw) return fail(res, 404, 'wish_not_found');
+  // The day's keeper, an admin, or the person who wrote the wish may remove it.
+  const author = JSON.parse(raw).uid;
+  if (author !== req.user.uid && !(day && day.uid === req.user.uid) && !isAdmin(req.user)) return fail(res, 403, 'not_owner');
   await store.pipeline([['LREM', `wishes:${date}`, '0', raw], ['SREM', `wished:${date}`, JSON.parse(raw).uid]]);
   res.json({ ok: true });
 }));
