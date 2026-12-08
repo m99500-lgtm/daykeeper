@@ -98,7 +98,7 @@
     sel.replaceChildren(...window.LANGS.map((l) => el('option', { value: l.code, selected: l.code === S.lang }, l.label)));
     const wd = $('#weekdays');
     const base = new Date(Date.UTC(2023, 0, 1)); // a Sunday
-    wd.replaceChildren(...Array.from({ length: 7 }, (_, i) => el('div', null, new Intl.DateTimeFormat(S.lang, { weekday: 'short', timeZone: 'UTC' }).format(new Date(base.getTime() + i * 864e5)))));
+    wd.replaceChildren(...Array.from({ length: 7 }, (_, i) => el('div', { class: i === 0 ? 'sun' : i === 6 ? 'sat' : null }, new Intl.DateTimeFormat(S.lang, { weekday: 'short', timeZone: 'UTC' }).format(new Date(base.getTime() + i * 864e5)))));
     renderUser();
   }
 
@@ -370,7 +370,7 @@
       const label = `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`;
       cells.push(el('button', {
         type: 'button', role: 'gridcell',
-        class: 'cell' + (who ? ' kept' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' today' : ''),
+        class: 'cell' + ((first + d - 1) % 7 === 0 ? ' sun' : (first + d - 1) % 7 === 6 ? ' sat' : '') + (who ? ' kept' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' today' : ''),
         'aria-label': label, onclick: () => openDay(date),
       }, el('span', { class: 'n' }, d), who ? el('span', { class: 'who' }, mine ? '★' : '@' + who) : common ? el('span', { class: 'who' }, t('commonShort')) : null));
     }
@@ -1084,6 +1084,27 @@
   }
 
   // ---------- start ----------
+  // Today's and total visitors, shown at the bottom of every page.
+  async function countVisit() {
+    let vid = store('dk_vid');
+    if (!vid) { vid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join(''); store('dk_vid', vid); }
+    try {
+      const r = await api('/api/visit', { method: 'POST', body: { vid } });
+      S.visits = r;
+      renderVisits();
+    } catch { /* offline: leave the counter hidden */ }
+  }
+  function renderVisits() {
+    const box = $('#visits');
+    if (!box || !S.visits) return;
+    const nf = new Intl.NumberFormat(S.lang);
+    box.hidden = false;
+    box.replaceChildren(
+      el('span', null, '👀 ' + t('visitToday') + ' ', el('b', null, nf.format(S.visits.today))),
+      el('span', { class: 'dot', 'aria-hidden': 'true' }, '·'),
+      el('span', null, t('visitTotal') + ' ', el('b', null, nf.format(S.visits.total))));
+  }
+
   async function init() {
     S.lang = pickLang();
     try { S.config = (await api('/api/config')); } catch { S.config = { minPrice: 1, maxPrice: 10000, yearMin: new Date().getFullYear() - 10, yearMax: new Date().getFullYear() + 10, limits: { message: 80, question: 60, option: 24, wish: 60 }, allocation: [], commonDays: [] }; }
@@ -1098,8 +1119,9 @@
     }
     if (!isPiBrowser && !S.config.devMode) $('#piNotice').hidden = false;
 
-    $('#lang').addEventListener('change', (e) => { S.lang = e.target.value; store('dk_lang', S.lang); applyStatic(); show(S.view); });
+    $('#lang').addEventListener('change', (e) => { S.lang = e.target.value; store('dk_lang', S.lang); applyStatic(); renderVisits(); show(S.view); });
     $('#loginBtn').addEventListener('click', login);
+    countVisit();
     document.querySelectorAll('.tabs [role=tab]').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
     $('#prevMonth').addEventListener('click', () => moveMonth(-1));
     $('#nextMonth').addEventListener('click', () => moveMonth(1));

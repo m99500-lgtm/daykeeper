@@ -348,3 +348,14 @@ h2 { font-size: 1rem; }
 .capsule-msg { color: #7A4B5E; background: #FFF1F5; border: 1px dashed #F1B4C6; border-radius: 10px; padding: 8px 10px; font-size: .92rem !important; }
 .chip.capsule-chip { background: #FFE4EC; color: #8A2E50; }
 .capsule-box { background: #FFF6F9; border: 1px solid #F6CBD8; border-radius: 12px; padding: 10px; }
+
+/* weekend colors in the calendar */
+.weekdays .sun { color: #D93A3A; }
+.weekdays .sat { color: #2F6FE0; }
+.cell.sun .n { color: #D93A3A; }
+.cell.sat .n { color: #2F6FE0; }
+/* visitor counter at the bottom */
+.visits { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 0; padding: 10px 12px;
+  font-size: .8rem; color: var(--muted); border-top: 1px dashed var(--line); }
+.visits b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.visits .dot { opacity: .5; }
