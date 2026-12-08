@@ -229,6 +229,18 @@ app.get('/api/stats', wrap(async (req, res) => {
   res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0) });
 }));
 
+// Visitor counter: one count per browser per day (UTC). No personal data is stored.
+app.post('/api/visit', wrap(async (req, res) => {
+  const vid = String((req.body && req.body.vid) || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 40);
+  const day = new Date().toISOString().slice(0, 10);
+  if (vid.length >= 8) {
+    const added = await store.cmd('SADD', `visitors:${day}`, vid);
+    if (Number(added) === 1) await store.pipeline([['INCR', 'visitors:total'], ['EXPIRE', `visitors:${day}`, String(3 * 86400)]]);
+  }
+  const [today, total] = await store.pipeline([['SCARD', `visitors:${day}`], ['GET', 'visitors:total']]);
+  res.json({ ok: true, today: Number(today || 0), total: Number(total || 0) });
+}));
+
 app.post('/api/me', requireUser, (req, res) => {
   res.json({ ok: true, user: { username: req.user.username, isAdmin: isAdmin(req.user) } });
 });
