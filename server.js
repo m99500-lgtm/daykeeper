@@ -15,6 +15,7 @@ const MIN_PRICE = Number(process.env.MIN_PRICE_PI || 1); // minimum Pi to keep a
 const MAX_PRICE = Number(process.env.MAX_PRICE_PI || 10000); // guard against typos
 const YEAR_SPAN = 10; // past and future years open for keeping
 const ADMINS = (process.env.ADMIN_USERNAMES || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const FOOTPRINT_MAX = 60;
 const LIMITS = { message: 80, question: 60, option: 24, wish: 60 };
 // Where collected Pi goes (percent). Change in Vercel env vars; they should add up to 100.
 const ALLOCATION = [
@@ -171,7 +172,7 @@ app.get('/api/config', (req, res) => {
     yearMax: r.max,
     sandbox: process.env.PI_SANDBOX === '1',
     devMode: pi.FAKE,
-    limits: LIMITS,
+    limits: { ...LIMITS, footprint: FOOTPRINT_MAX },
     allocation: ALLOCATION,
     commonDays: COMMON_DAYS,
   });
@@ -254,6 +255,54 @@ app.get('/api/ics/:date', (req, res) => {
   res.set('Content-Disposition', `attachment; filename="daykeeper-${date}.ics"`);
   res.send(lines.join('\r\n'));
 });
+
+// Today's footprints: anyone signed in may leave one short line on today's date (free, one per day).
+// "Today" is accepted wherever on Earth that date is currently today (UTC+14 to UTC-12).
+function isTodaySomewhere(date) {
+  const start = Date.parse(date + 'T00:00:00Z');
+  const now = Date.now();
+  return now >= start - 14 * 3600e3 && now < start + 36 * 3600e3;
+}
+const parseList = (raw) => (raw || []).map((w) => { try { return JSON.parse(w); } catch { return null; } }).filter(Boolean);
+
+app.get('/api/footprints/:date', wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  const viewer = await authUser(req);
+  const [raw, count, left] = await store.pipeline([
+    ['LRANGE', `footprints:${date}`, '0', '19'],
+    ['SCARD', `fpusers:${date}`],
+    viewer ? ['SISMEMBER', `fpusers:${date}`, viewer.uid] : ['GET', '__none__'],
+  ]);
+  const admin = isAdmin(viewer);
+  const items = parseList(raw).map(({ uid, ...f }) => ({ ...f, mine: Boolean(viewer && viewer.uid === uid), canDelete: Boolean(viewer && (viewer.uid === uid || admin)) }));
+  res.json({ ok: true, date, open: isTodaySomewhere(date), count: Number(count || 0), items, left: Boolean(Number(left)) });
+}));
+
+app.post('/api/footprints/:date', requireUser, wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isTodaySomewhere(date)) return fail(res, 400, 'not_today');
+  const text = cleanText(req.body && req.body.text, FOOTPRINT_MAX);
+  if (!text) return fail(res, 400, 'empty_wish');
+  const added = await store.cmd('SADD', `fpusers:${date}`, req.user.uid);
+  if (!Number(added)) return fail(res, 409, 'already_footprint');
+  const fp = { id: crypto.randomBytes(6).toString('hex'), uid: req.user.uid, username: req.user.username, text, at: Date.now() };
+  await store.pipeline([['LPUSH', `footprints:${date}`, JSON.stringify(fp)], ['LTRIM', `footprints:${date}`, '0', '499']]);
+  res.json({ ok: true });
+}));
+
+app.delete('/api/footprints/:date/:id', requireUser, wrap(async (req, res) => {
+  const { date, id } = req.params;
+  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  const all = await store.cmd('LRANGE', `footprints:${date}`, '0', '-1');
+  const raw = (all || []).find((w) => { try { return JSON.parse(w).id === id; } catch { return false; } });
+  if (!raw) return fail(res, 404, 'wish_not_found');
+  const fp = JSON.parse(raw);
+  if (fp.uid !== req.user.uid && !isAdmin(req.user)) return fail(res, 403, 'not_owner');
+  await store.pipeline([['LREM', `footprints:${date}`, '0', raw], ['SREM', `fpusers:${date}`, fp.uid]]);
+  res.json({ ok: true });
+}));
 
 // Visitor counter: one count per browser per day (UTC). No personal data is stored.
 app.post('/api/visit', wrap(async (req, res) => {
