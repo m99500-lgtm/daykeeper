@@ -359,3 +359,15 @@ h2 { font-size: 1rem; }
   font-size: .8rem; color: var(--muted); border-top: 1px dashed var(--line); }
 .visits b { color: var(--ink); font-variant-numeric: tabular-nums; }
 .visits .dot { opacity: .5; }
+
+/* keeper reminder */
+.reminder { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px;
+  background: linear-gradient(135deg, #FFF4D6, #FFE7A8); border: 1px solid #F1CF7A; box-shadow: 0 4px 0 #E2B655, 0 6px 14px rgba(182,127,16,.18); }
+.rem-badge { min-width: 50px; text-align: center; font-family: var(--serif); font-weight: 800; font-size: 1.05rem; color: #fff;
+  background: linear-gradient(180deg, #6357F0, #3F34C4); border-radius: 12px; padding: 8px 6px; box-shadow: 0 3px 0 #2B2466; }
+.rem-text { display: grid; min-width: 0; }
+.rem-text b { font-size: .92rem; color: var(--ink); }
+.rem-text span { font-size: .78rem; color: #7A5A14; }
+.cal-card h3 { margin: 0 0 4px; }
+.cal-card .row { gap: 8px; flex-wrap: wrap; }
+.cal-card .btn { text-decoration: none; }

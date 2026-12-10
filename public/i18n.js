@@ -117,6 +117,8 @@ window.I18N = {
     bdCount: '{n} of {total} already have a keeper', bdMine: 'You keep {n} of them. ✨', bdFree: '{n} are still waiting for a keeper. Tap a star to open it.',
     bdAllKept: 'Every one of them has a keeper!', bdCardBtn: 'Make a share card', bdCardTitle: 'My birthday stars',
     bdCardHead: 'My birthday stars', bdCardFoot: 'One date, one keeper. Which one is mine?', bdShareText: 'My birthday stars ({date}) on Daykeeper ✨',
+    remindSoon: 'Your day is in {d} days', remindToday: 'Today is your day! 🎉', remindSoonAnniv: 'Your day’s {n}-year anniversary is in {d} days', remindTodayAnniv: 'Today is your day’s {n}-year anniversary! 🎉',
+    calHead: 'Never miss your day', calHelp: 'Add it to your phone’s calendar. It repeats every year and reminds you 3 days before and on the day.', calIcs: 'Add to my calendar', calGoogle: 'Calendar', calTitle: 'Daykeeper · My day ({date})', calDetails: 'The day I keep. One date, one keeper.',
     visitToday: 'Today', visitTotal: 'Total visits', goBack: 'Back', shareSave: 'Share or save', shareHint: 'If the button does not work, press and hold the image to save it.',
     errors: {
       login_required: 'Please sign in with Pi first.',
@@ -252,6 +254,8 @@ window.I18N = {
     bdCount: '{total}개 중 {n}개는 지킴이가 있어요', bdMine: '그중 {n}개를 내가 지키고 있어요. ✨', bdFree: '{n}개는 아직 지킴이를 기다려요. 별을 눌러 열어 보세요.',
     bdAllKept: '모든 별에 지킴이가 있어요!', bdCardBtn: '공유 카드 만들기', bdCardTitle: '내 생일 별',
     bdCardHead: '내 생일 별', bdCardFoot: '하루에 지킴이는 단 한 사람. 내 별은 어디에?', bdShareText: 'Daykeeper에서 찾은 내 생일 별 ({date}) ✨',
+    remindSoon: '내가 지키는 날까지 {d}일 남았어요', remindToday: '오늘은 내가 지키는 날이에요! 🎉', remindSoonAnniv: '내 날의 {n}주년까지 {d}일 남았어요', remindTodayAnniv: '오늘은 내 날의 {n}주년이에요! 🎉',
+    calHead: '내 날을 놓치지 마세요', calHelp: '휴대폰 달력에 넣어 두면 해마다 반복되고, 3일 전과 당일 아침에 알려 줘요.', calIcs: '내 달력에 추가', calGoogle: '캘린더', calTitle: 'Daykeeper · 나의 날 ({date})', calDetails: '내가 지키는 날이에요. 하루에 지킴이는 단 한 사람.',
     visitToday: '오늘 방문자', visitTotal: '누적 방문자', goBack: '돌아가기', shareSave: '공유하거나 저장하기', shareHint: '버튼이 안 되면 이미지를 길게 눌러 저장하세요.',
     errors: {
       login_required: '먼저 Pi로 로그인해 주세요.',

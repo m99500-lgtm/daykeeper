@@ -272,6 +272,7 @@
 
   async function renderToday() {
     renderSky();
+    renderReminder();
     renderEvent();
     renderBirthday();
     const today = localToday();
@@ -478,6 +479,63 @@
   }
 
 
+  // ---------- reminders for keepers ----------
+  // The next moment worth reminding: the day itself if it is still ahead,
+  // otherwise its yearly anniversary.
+  function nextOccurrence(date, today) {
+    if (date >= today) return date;
+    const y = Number(today.slice(0, 4));
+    const md = date.slice(5);
+    let next = `${y}-${md}`;
+    if (md === '02-29' && !(y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0))) next = `${y}-03-01`;
+    if (next < today) next = md === '02-29' ? `${y + 1}-02-28` : `${y + 1}-${md}`;
+    return next;
+  }
+  const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
+
+  function renderReminder() {
+    const box = $('#reminder');
+    if (!box) return;
+    const today = localToday();
+    let best = null;
+    (S.myDates ? [...S.myDates] : []).forEach((date) => {
+      const when = nextOccurrence(date, today);
+      const days = daysBetween(today, when);
+      if (days <= 7 && (!best || days < best.days)) best = { date, when, days, anniv: when !== date };
+    });
+    if (!best) { box.hidden = true; return; }
+    const years = Number(best.when.slice(0, 4)) - Number(best.date.slice(0, 4));
+    const title = best.days === 0
+      ? (best.anniv ? t('remindTodayAnniv', { n: years }) : t('remindToday'))
+      : (best.anniv ? t('remindSoonAnniv', { n: years, d: best.days }) : t('remindSoon', { d: best.days }));
+    box.hidden = false;
+    box.replaceChildren(
+      el('span', { class: 'rem-badge' }, best.days === 0 ? '🎉' : 'D-' + best.days),
+      el('div', { class: 'rem-text' }, el('b', null, title), el('span', null, fmtLong(best.date))),
+      el('button', { class: 'btn btn-gold btn-sm', type: 'button', onclick: () => openDay(best.date) }, t('open')));
+  }
+
+  // ---------- add my day to the phone's calendar ----------
+  function calendarCard(date) {
+    const ymd = date.replace(/-/g, '');
+    const nextDay = (() => { const x = toDate(date); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10).replace(/-/g, ''); })();
+    const appUrl = location.origin;
+    const text = t('calTitle', { date: fmtLong(date) });
+    const details = t('calDetails') + '\n' + appUrl;
+    const g = 'https://calendar.google.com/calendar/render?action=TEMPLATE'
+      + '&text=' + encodeURIComponent(text)
+      + '&dates=' + ymd + '/' + nextDay
+      + '&details=' + encodeURIComponent(details)
+      + '&recur=' + encodeURIComponent('RRULE:FREQ=YEARLY');
+    const ics = `/api/ics/${date}?lang=${encodeURIComponent(S.lang)}`;
+    return el('div', { class: 'card cal-card' },
+      el('h3', null, '🔔 ' + t('calHead')),
+      el('p', { class: 'muted small', style: 'margin:0 0 8px' }, t('calHelp')),
+      el('div', { class: 'row' },
+        el('a', { class: 'btn btn-primary btn-sm', href: ics, download: `daykeeper-${date}.ics` }, '📅 ' + t('calIcs')),
+        el('a', { class: 'btn btn-ghost btn-sm', href: g, target: '_blank', rel: 'noopener' }, 'Google ' + t('calGoogle'))));
+  }
+
   // ---------- New Year event: count down to everyone's New Year's Day ----------
   function nextNewYear() {
     const today = localToday();
@@ -551,8 +609,8 @@
   // ---------- My birthday stars: one month-day across every open year ----------
   function renderBirthday() {
     const box = $('#bday');
-    if (box.dataset.ready) return;
-    box.dataset.ready = '1';
+    if (box.dataset.lang === S.lang) return; // redraw when the language changes
+    box.dataset.lang = S.lang;
     const mSel = el('select', { id: 'bdM', 'aria-label': t('bdMonth') }, ...Array.from({ length: 12 }, (_, i) =>
       el('option', { value: i + 1 }, new Intl.DateTimeFormat(S.lang, { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2020, i, 1))))));
     const dSel = el('select', { id: 'bdD', 'aria-label': t('bdDay') });
@@ -964,6 +1022,7 @@
         el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => editDay(date, d) }, '✎ ' + t('edit')),
         v.isOwner ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => showCertificate({ ...d, streak: info.streak, badge: info.badge }) }, '📜 ' + t('certificate')) : null));
     }
+    if (v.isOwner) parts.push(calendarCard(date));
     if (d.txid && !String(d.txid).startsWith('faketx_')) {
       parts.push(el('p', { class: 'small' }, el('a', { href: `https://blockexplorer.minepi.com/mainnet/transactions/${encodeURIComponent(d.txid)}`, target: '_blank', rel: 'noopener' }, '⛓ ' + t('onChain'))));
     }
