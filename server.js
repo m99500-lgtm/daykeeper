@@ -229,6 +229,32 @@ app.get('/api/stats', wrap(async (req, res) => {
   res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0) });
 }));
 
+// A calendar file for one day: all-day, repeats every year, reminders 3 days before and on the day (9:00).
+app.get('/api/ics/:date', (req, res) => {
+  const { date } = req.params;
+  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  const ko = String(req.query.lang || '').startsWith('ko');
+  const ymd = date.replace(/-/g, '');
+  const next = new Date(Date.parse(date + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10).replace(/-/g, '');
+  const host = `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}`;
+  const title = ko ? `Daykeeper · 나의 날 ${date}` : `Daykeeper · My day ${date}`;
+  const desc = ko ? '내가 지키는 날이에요. 하루에 지킴이는 단 한 사람.' : 'The day I keep. One date, one keeper.';
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Daykeeper//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:daykeeper-${date}@daykeeper`, `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${ymd}`, `DTEND;VALUE=DATE:${next}`, 'RRULE:FREQ=YEARLY',
+    `SUMMARY:${title}`, `DESCRIPTION:${desc}\\n${host}`, `URL:${host}`, 'TRANSP:TRANSPARENT',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:-P2DT15H', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:PT9H', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR', '',
+  ];
+  res.set('Content-Type', 'text/calendar; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="daykeeper-${date}.ics"`);
+  res.send(lines.join('\r\n'));
+});
+
 // Visitor counter: one count per browser per day (UTC). No personal data is stored.
 app.post('/api/visit', wrap(async (req, res) => {
   const vid = String((req.body && req.body.vid) || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 40);
