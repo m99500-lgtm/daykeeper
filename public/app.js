@@ -294,6 +294,9 @@
           el('button', { class: 'btn btn-gold', type: 'button', onclick: () => openDay(today) }, '✦ ' + t('keepThisDay')));
       }
     } catch { /* offline */ }
+    const fp = el('div', { class: 'fp', 'aria-live': 'polite' });
+    hero.append(fp);
+    renderFootprints(fp, today);
 
     api('/api/stats').then((s) => {
       $('#stats').replaceChildren(
@@ -478,6 +481,39 @@
     box.replaceChildren(...parts);
   }
 
+
+  // ---------- today's footprints: one free line a day ----------
+  async function renderFootprints(box, date, expanded) {
+    let r;
+    try { r = await api('/api/footprints/' + date); } catch { return; }
+    const lim = (S.config.limits && S.config.limits.footprint) || 60;
+    const input = el('input', { type: 'text', maxlength: lim, placeholder: t('fpPh'), 'aria-label': t('fpPh') });
+    const form = r.left
+      ? el('p', { class: 'fp-done' }, '✓ ' + t('fpLeft'))
+      : el('form', { onsubmit: async (e) => {
+        e.preventDefault();
+        if (!input.value.trim()) return;
+        if (!(await ensureLogin())) return;
+        try {
+          await api('/api/footprints/' + date, { method: 'POST', body: { text: input.value } });
+          toast(t('fpDone'));
+        } catch (er) { toast(errText(er.code)); }
+        renderFootprints(box, date, expanded);
+      } }, input, el('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, t('fpSend')));
+    const shown = expanded ? r.items : r.items.slice(0, 3);
+    const rest = r.count - shown.length;
+    box.replaceChildren(...[
+      el('h3', null, el('span', null, '👣 ' + t('fpTitle')), el('small', null, t('fpCount', { n: r.count }))),
+      el('p', { class: 'fp-sub' }, t('fpSub')),
+      r.open ? form : null,
+      shown.length ? el('ul', null, ...shown.map((f) => el('li', null,
+        el('b', null, '@' + f.username), el('span', null, f.text),
+        f.canDelete ? el('button', { class: 'link-btn', type: 'button', 'aria-label': t('delete'), onclick: async () => {
+          try { await api(`/api/footprints/${date}/${f.id}`, { method: 'DELETE' }); renderFootprints(box, date, expanded); } catch (er) { toast(errText(er.code)); }
+        } }, '✕') : null))) : el('p', { class: 'fp-sub' }, t('fpEmpty')),
+      !expanded && rest > 0 ? el('button', { class: 'link-btn fp-more', type: 'button', onclick: () => renderFootprints(box, date, true) }, t('fpMore', { n: rest }) + ' ›') : null,
+    ].filter(Boolean));
+  }
 
   // ---------- reminders for keepers ----------
   // The next moment worth reminding: the day itself if it is still ahead,
