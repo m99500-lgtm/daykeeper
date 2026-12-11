@@ -386,3 +386,8 @@ h2 { font-size: 1rem; }
 .fp li span { overflow-wrap: anywhere; }
 .fp-more { display: block; margin: 6px auto 0; font-size: .8rem; }
 .fp .fp-more { color: #4B3FD8; font-weight: 700; }
+/* footprints: name on top, line below */
+.fp li { grid-template-columns: 1fr auto; row-gap: 2px; }
+.fp li b { grid-column: 1; grid-row: 1; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; }
+.fp li span { grid-column: 1; grid-row: 2; }
+.fp li .link-btn { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
