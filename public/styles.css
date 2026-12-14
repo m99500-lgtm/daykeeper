@@ -391,3 +391,21 @@ h2 { font-size: 1rem; }
 .fp li b { grid-column: 1; grid-row: 1; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; }
 .fp li span { grid-column: 1; grid-row: 2; }
 .fp li .link-btn { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+
+/* ✦ keeper mark */
+.kmark { margin-left: 4px; color: #E0A21C; font-size: .85em; letter-spacing: 1px; text-shadow: 0 0 6px rgba(244,183,64,.55); }
+/* keeper's stage on their day */
+.stage { text-align: center; margin-top: 8px; padding: 16px 14px 14px; border-radius: 18px; position: relative;
+  background: radial-gradient(120% 100% at 50% 0%, #FFF8E4 0%, #FFE9AE 60%, #F8D77E 100%);
+  border: 2px solid #E8B64A; box-shadow: 0 0 0 4px rgba(244,183,64,.18), 0 8px 22px rgba(182,127,16,.25); }
+.stage-crown { font-size: 2rem; line-height: 1; margin-top: -34px; filter: drop-shadow(0 3px 4px rgba(0,0,0,.2)); }
+.stage-eyebrow { margin: 6px 0 2px; font-size: .74rem; font-weight: 800; letter-spacing: .08em; color: #8A5A00; text-transform: uppercase; }
+.stage-name { margin: 0; font-family: var(--serif); font-size: 1.6rem; font-weight: 800; color: #2B2466; overflow-wrap: anywhere; }
+.stage-msg { margin: 6px 0 10px; font-family: var(--serif); font-size: 1.1rem; color: #3D2E00; }
+/* the day's album */
+.album h3 { margin: 0 0 2px; }
+.album h3 small { color: var(--muted); font-weight: 700; font-size: .8rem; }
+.album-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.album-list li { display: grid; gap: 2px; font-size: .86rem; background: #FFFBF0; border: 1px solid #F1E2B8; border-radius: 12px; padding: 7px 10px; }
+.album-list li b { color: #4B3FD8; font-size: .8rem; }
+.stage { margin-top: 30px; }
