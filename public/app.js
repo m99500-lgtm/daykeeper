@@ -210,11 +210,17 @@
     return el('span', { class: 'chip ' + badge }, `${badge === 'legend' ? '👑' : '🏅'} ${label} · ${t('streakSilver', { n: streak })}`);
   }
 
+  // ✦ next to a name: one for each kept day (up to three, then a number).
+  function markEl(n) {
+    if (!n) return null;
+    return el('span', { class: 'kmark', title: t('markTitle', { n }), 'aria-label': t('markTitle', { n }) }, n > 3 ? '✦' + n : '✦'.repeat(n));
+  }
+
   function keeperCard(info) {
     const d = info.day;
     return el('div', { class: 'keeper-card' },
       el('div', { class: 'muted small' }, t('keeper')),
-      el('div', { class: 'keeper-name' }, '@' + d.username),
+      el('div', { class: 'keeper-name' }, '@' + d.username, markEl(info.keeperMarks)),
       d.locked
         ? el('p', { class: 'keeper-msg capsule-msg' }, '🔒 ' + t('capsuleLocked', { date: fmtLong(d.date) }))
         : d.message ? el('p', { class: 'keeper-msg' }, `“${d.message}”`) : null,
@@ -287,8 +293,18 @@
         hero.append(commonCard(info.common, info.together),
           el('button', { class: 'btn btn-silver btn-block', type: 'button', style: 'margin-top:10px', onclick: () => openDay(today) }, '🤝 ' + t('commonJoin')));
       } else if (info.kept) {
-        hero.append(el('p', { class: 'eyebrow' }, '☀ ' + t('todayKeptBy')), keeperCard(info),
-          el('button', { class: 'btn btn-ghost btn-block', type: 'button', style: 'margin-top:10px', onclick: () => openDay(today) }, t('open')));
+        const d = info.day;
+        hero.append(el('div', { class: 'stage' },
+          el('div', { class: 'stage-crown', 'aria-hidden': 'true' }, '👑'),
+          el('p', { class: 'stage-eyebrow' }, t('stageEyebrow')),
+          el('p', { class: 'stage-name' }, '@' + d.username, markEl(info.keeperMarks)),
+          d.locked ? el('p', { class: 'stage-msg' }, '🔒 ' + t('capsuleLocked', { date: fmtLong(d.date) }))
+            : d.message ? el('p', { class: 'stage-msg' }, `“${d.message}”`) : null,
+          el('div', { class: 'chips', style: 'justify-content:center' },
+            el('span', { class: 'chip gold' }, t('keeperNo', { n: d.serial })),
+            el('span', { class: 'chip' }, '🎉 ' + t('cheers', { n: info.cheers }))),
+          el('button', { class: 'btn btn-gold btn-block', type: 'button', style: 'margin-top:10px', onclick: () => openDay(today) }, '🎉 ' + t('stageCheer'))));
+        S.stageKeeper = d.username;
       } else {
         hero.append(el('p', { style: 'font-weight:700;margin:0' }, t('todayFree')), el('p', { class: 'muted' }, t('todayFreeSub')),
           el('button', { class: 'btn btn-gold', type: 'button', onclick: () => openDay(today) }, '✦ ' + t('keepThisDay')));
@@ -296,7 +312,7 @@
     } catch { /* offline */ }
     const fp = el('div', { class: 'fp', 'aria-live': 'polite' });
     hero.append(fp);
-    renderFootprints(fp, today);
+    renderFootprints(fp, today, false, hero.querySelector('.stage') ? S.stageKeeper : null);
 
     api('/api/stats').then((s) => {
       $('#stats').replaceChildren(
@@ -483,7 +499,7 @@
 
 
   // ---------- today's footprints: one free line a day ----------
-  async function renderFootprints(box, date, expanded) {
+  async function renderFootprints(box, date, expanded, toKeeper) {
     let r;
     try { r = await api('/api/footprints/' + date); } catch { return; }
     const lim = (S.config.limits && S.config.limits.footprint) || 60;
@@ -498,21 +514,72 @@
           await api('/api/footprints/' + date, { method: 'POST', body: { text: input.value } });
           toast(t('fpDone'));
         } catch (er) { toast(errText(er.code)); }
-        renderFootprints(box, date, expanded);
+        renderFootprints(box, date, expanded, toKeeper);
       } }, input, el('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, t('fpSend')));
     const shown = expanded ? r.items : r.items.slice(0, 3);
     const rest = r.count - shown.length;
     box.replaceChildren(...[
-      el('h3', null, el('span', null, '👣 ' + t('fpTitle')), el('small', null, t('fpCount', { n: r.count }))),
-      el('p', { class: 'fp-sub' }, t('fpSub')),
+      el('h3', null, el('span', null, '👣 ' + (toKeeper ? t('fpTitleTo', { name: toKeeper }) : t('fpTitle'))), el('small', null, t('fpCount', { n: r.count }))),
+      el('p', { class: 'fp-sub' }, toKeeper ? t('fpSubTo') : t('fpSub')),
       r.open ? form : null,
       shown.length ? el('ul', null, ...shown.map((f) => el('li', null,
-        el('b', null, '@' + f.username), el('span', null, f.text),
+        el('b', null, '@' + f.username, markEl(f.keeper)), el('span', null, f.text),
         f.canDelete ? el('button', { class: 'link-btn', type: 'button', 'aria-label': t('delete'), onclick: async () => {
-          try { await api(`/api/footprints/${date}/${f.id}`, { method: 'DELETE' }); renderFootprints(box, date, expanded); } catch (er) { toast(errText(er.code)); }
+          try { await api(`/api/footprints/${date}/${f.id}`, { method: 'DELETE' }); renderFootprints(box, date, expanded, toKeeper); } catch (er) { toast(errText(er.code)); }
         } }, '✕') : null))) : el('p', { class: 'fp-sub' }, t('fpEmpty')),
-      !expanded && rest > 0 ? el('button', { class: 'link-btn fp-more', type: 'button', onclick: () => renderFootprints(box, date, true) }, t('fpMore', { n: rest }) + ' ›') : null,
+      !expanded && rest > 0 ? el('button', { class: 'link-btn fp-more', type: 'button', onclick: () => renderFootprints(box, date, true, toKeeper) }, t('fpMore', { n: rest }) + ' ›') : null,
     ].filter(Boolean));
+  }
+
+  // ---------- the day's album: footprints left on a kept day ----------
+  function albumSection(date, day, isOwner) {
+    const box = el('div', { class: 'card album', hidden: true });
+    api('/api/footprints/' + date).then((r) => {
+      if (!r.count) return;
+      box.hidden = false;
+      box.replaceChildren(...[
+        el('h3', null, '📖 ' + t('albumTitle'), el('small', null, ' · 👣 ' + r.count)),
+        el('p', { class: 'muted small', style: 'margin:0 0 8px' }, t('albumSub', { name: day.username })),
+        el('ul', { class: 'album-list' }, ...r.items.slice(0, 6).map((f) => el('li', null, el('b', null, '@' + f.username, markEl(f.keeper)), el('span', null, f.text)))),
+        isOwner ? el('button', { class: 'btn btn-gold btn-block', type: 'button', onclick: async () => {
+          const url = await drawAlbumCard(date, day, r);
+          showImage(t('albumTitle'), url, `daykeeper-album-${date}.png`, t('albumShare', { date: fmtLong(date) }), () => openDay(date));
+        } }, '🖼 ' + t('albumCard')) : null,
+      ].filter(Boolean));
+    }).catch(() => {});
+    return box;
+  }
+
+  async function drawAlbumCard(date, day, r) {
+    const W = 1080; const H = 1350;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d');
+    const serif = 'Georgia, "Noto Serif KR", serif'; const sans = 'system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+    skyBackground(x, W, H);
+    x.strokeStyle = 'rgba(244,183,64,.8)'; x.lineWidth = 3; x.strokeRect(46, 46, W - 92, H - 92);
+    const logo = await loadImg('/logo-400.png');
+    if (logo) x.drawImage(logo, W / 2 - 45, 86, 90, 90);
+    x.textAlign = 'center';
+    x.fillStyle = '#FFE7A8'; x.font = `700 30px ${sans}`; x.fillText('👑 ' + t('albumTitle').toUpperCase(), W / 2, 225);
+    x.fillStyle = '#fff'; x.font = `800 68px ${serif}`; x.fillText(fmtLong(date), W / 2, 310);
+    x.fillStyle = '#FFE7A8'; x.font = `700 44px ${sans}`; x.fillText('@' + day.username, W / 2, 380);
+    x.fillStyle = 'rgba(255,255,255,.85)'; x.font = `600 32px ${sans}`; x.fillText(t('albumCount', { n: r.count }), W / 2, 440);
+    // footprints as cards
+    let y = 500;
+    x.textAlign = 'left';
+    for (const f of r.items.slice(0, 9)) {
+      x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(110, y, W - 220, 78);
+      x.fillStyle = '#B9B0FF'; x.font = `700 24px ${sans}`; x.fillText('@' + f.username + (f.keeper ? ' ✦' : ''), 136, y + 30);
+      x.fillStyle = '#fff'; x.font = `500 28px ${sans}`;
+      let text = f.text; while (x.measureText(text).width > W - 280 && text.length > 1) text = text.slice(0, -2) + '…';
+      x.fillText(text, 136, y + 64);
+      y += 90;
+    }
+    x.textAlign = 'center';
+    if (r.count > 9) { x.fillStyle = 'rgba(255,255,255,.7)'; x.font = `500 26px ${sans}`; x.fillText(t('groupMore'), W / 2, y + 20); }
+    x.fillStyle = 'rgba(255,255,255,.6)'; x.font = `400 28px ${sans}`;
+    x.fillText(t('tagline') + '  ·  ' + location.host, W / 2, H - 90);
+    return cv.toDataURL('image/png');
   }
 
   // ---------- reminders for keepers ----------
@@ -875,7 +942,7 @@
       el('h3', null, txt.title),
       wishForm,
       info.wishes.length ? el('ul', { class: 'wishes' }, ...info.wishes.map((w) => el('li', null,
-        el('div', null, el('b', null, '@' + w.username), w.text),
+        el('div', null, el('b', null, '@' + w.username, markEl(w.keeper)), w.text),
         (v.isOwner || v.isAdmin || w.mine) ? el('button', { class: 'link-btn', type: 'button', onclick: async () => {
           try { await api(`/api/day/${date}/wish/${w.id}`, { method: 'DELETE' }); openDay(date); } catch (e) { toast(errText(e.code)); }
         } }, t('delete')) : null))) : el('p', { class: 'muted small' }, txt.empty));
@@ -1025,6 +1092,7 @@
     const d = info.day;
     const v = info.viewer || {};
     const parts = [keeperCard(info)];
+    if (date <= localToday()) parts.push(albumSection(date, d, v.isOwner));
     if (info.common) parts.unshift(el('p', { class: 'small muted', style: 'margin:0' }, `✧ ${t('commonTitle')} · ${commonName(info.common)} — ${t('commonKeptBefore')}`));
 
     // celebrate
