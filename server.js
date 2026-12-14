@@ -158,6 +158,10 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     ['DEL', `lock:${date}`, `draft:${uid}:${date}`],
     ['SET', `payment:${paymentId}`, JSON.stringify({ uid, date, amount, status: 'completed', txid })],
   ]);
+  if (await store.cmd('GET', 'keepercount:built')) {
+    const now = Number(await store.cmd('HGET', 'keepercount', username)) || 0;
+    await store.cmd('HSET', 'keepercount', username, String(now + 1));
+  }
   return { ok: true, day };
 }
 
@@ -258,6 +262,26 @@ app.get('/api/ics/:date', (req, res) => {
 
 // Today's footprints: anyone signed in may leave one short line on today's date (free, one per day).
 // "Today" is accepted wherever on Earth that date is currently today (UTC+14 to UTC-12).
+// How many days each username keeps (for the ✦ keeper mark). Built once from the year maps, then kept up to date.
+async function keeperCounts() {
+  if (!(await store.cmd('GET', 'keepercount:built'))) {
+    const { min, max } = yearRange();
+    const counts = {};
+    for (let y = min; y <= max; y++) {
+      const map = store.hashToObject(await store.cmd('HGETALL', `yearmap:${y}`));
+      Object.values(map).forEach((name) => { counts[name] = (counts[name] || 0) + 1; });
+    }
+    const cmds = Object.entries(counts).map(([name, n]) => ['HSET', 'keepercount', name, String(n)]);
+    if (cmds.length) await store.pipeline(cmds);
+    await store.cmd('SET', 'keepercount:built', '1');
+    return counts;
+  }
+  const raw = store.hashToObject(await store.cmd('HGETALL', 'keepercount'));
+  const out = {};
+  Object.entries(raw).forEach(([k, v]) => { out[k] = Number(v) || 0; });
+  return out;
+}
+
 function isTodaySomewhere(date) {
   const start = Date.parse(date + 'T00:00:00Z');
   const now = Date.now();
@@ -275,7 +299,8 @@ app.get('/api/footprints/:date', wrap(async (req, res) => {
     viewer ? ['SISMEMBER', `fpusers:${date}`, viewer.uid] : ['GET', '__none__'],
   ]);
   const admin = isAdmin(viewer);
-  const items = parseList(raw).map(({ uid, ...f }) => ({ ...f, mine: Boolean(viewer && viewer.uid === uid), canDelete: Boolean(viewer && (viewer.uid === uid || admin)) }));
+  const kc = await keeperCounts();
+  const items = parseList(raw).map(({ uid, ...f }) => ({ ...f, keeper: kc[f.username] || 0, mine: Boolean(viewer && viewer.uid === uid), canDelete: Boolean(viewer && (viewer.uid === uid || admin)) }));
   res.json({ ok: true, date, open: isTodaySomewhere(date), count: Number(count || 0), items, left: Boolean(Number(left)) });
 }));
 
@@ -356,7 +381,9 @@ app.get('/api/day/:date', wrap(async (req, res) => {
   const common = commonFor(date);
   const out = { ok: true, date, kept: Boolean(day), reserved: !day && Boolean(lock), common };
   const wishes = (wishesRaw || []).map((w) => { try { return JSON.parse(w); } catch { return null; } }).filter(Boolean);
-  const publicWishes = (viewer) => wishes.map(({ uid, ...w }) => ({ ...w, mine: Boolean(viewer && viewer.uid === uid) }));
+  const kc = await keeperCounts();
+  const publicWishes = (viewer) => wishes.map(({ uid, ...w }) => ({ ...w, keeper: kc[w.username] || 0, mine: Boolean(viewer && viewer.uid === uid) }));
+  out.keeperMarks = day ? kc[day.username] || 0 : 0;
 
   // An everyone's day with no keeper: open to wishes from all.
   if (!day && common) {
