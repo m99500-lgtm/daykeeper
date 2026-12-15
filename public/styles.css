@@ -409,3 +409,5 @@ h2 { font-size: 1rem; }
 .album-list li { display: grid; gap: 2px; font-size: .86rem; background: #FFFBF0; border: 1px solid #F1E2B8; border-radius: 12px; padding: 7px 10px; }
 .album-list li b { color: #4B3FD8; font-size: .8rem; }
 .stage { margin-top: 30px; }
+
+.sky-slogan { margin: 0 0 8px; text-align: center; font-family: var(--serif); font-size: .92rem; font-weight: 700; color: #FFE7A8; letter-spacing: .02em; text-shadow: 0 0 10px rgba(244,183,64,.45); }
