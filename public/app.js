@@ -95,7 +95,7 @@
     document.documentElement.lang = S.lang;
     document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = t(n.getAttribute('data-t')); });
     const sel = $('#lang');
-    sel.replaceChildren(...window.LANGS.map((l) => el('option', { value: l.code, selected: l.code === S.lang }, l.label)));
+    sel.replaceChildren(...window.LANGS.map((l) => el('option', { value: l.code, selected: l.code === S.lang, 'aria-label': l.label }, '🌐 ' + l.code.toUpperCase())));
     const wd = $('#weekdays');
     const base = new Date(Date.UTC(2023, 0, 1)); // a Sunday
     wd.replaceChildren(...Array.from({ length: 7 }, (_, i) => el('div', { class: i === 0 ? 'sun' : i === 6 ? 'sat' : null }, new Intl.DateTimeFormat(S.lang, { weekday: 'short', timeZone: 'UTC' }).format(new Date(base.getTime() + i * 864e5)))));
@@ -175,6 +175,8 @@
     S.yearCache[y] = r.days;
     S.capsules = S.capsules || {};
     S.capsules[y] = new Set(r.capsules || []);
+    S.fpCounts = S.fpCounts || {};
+    S.fpCounts[y] = r.footprints || {};
     return r.days;
   }
 
@@ -201,6 +203,11 @@
     return (S.config.commonDays || []).find((c) => c.date === date || (c.md && c.md === date.slice(5))) || null;
   }
   function commonName(c) { return t('common_' + c.id); }
+  // Stars with footprints glow brighter: 1–2, 3–9, 10+.
+  function fpGlow(date) {
+    const n = (S.fpCounts && S.fpCounts[Number(date.slice(0, 4))] || {})[date] || 0;
+    return n >= 10 ? ' fp3' : n >= 3 ? ' fp2' : n >= 1 ? ' fp1' : '';
+  }
   const isSealedCap = (date) => Boolean(S.capsules && S.capsules[Number(date.slice(0, 4))] && S.capsules[Number(date.slice(0, 4))].has(date));
   const isFutureDate = (date) => date > localToday();
 
@@ -226,6 +233,7 @@
         : d.message ? el('p', { class: 'keeper-msg' }, `“${d.message}”`) : null,
       el('div', { class: 'chips' },
         d.capsule && !d.locked ? el('span', { class: 'chip capsule-chip' }, d.sealed ? '💌 ' + t('capsuleSealedChip', { date: fmtLong(d.date) }) : '💌 ' + t('capsuleOpenedChip')) : null,
+        info.byOperator ? el('span', { class: 'chip op-chip' }, '🛠 ' + t('opChip')) : null,
         el('span', { class: 'chip gold' }, '✦ ' + t('keptWith', { amount: fmtPi(d.amount) })),
         el('span', { class: 'chip' }, t('keeperNo', { n: d.serial })),
         badgeChip(info.badge, info.streak),
@@ -256,7 +264,7 @@
         const common = !who && commonOf(date);
         cells.push(el('button', {
           type: 'button',
-          class: 'star' + (who ? ' lit' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : ''),
+          class: 'star' + fpGlow(date) + (who ? ' lit' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : ''),
           style: who || common ? `--tw:${((d * 7 + m * 13) % 30) / 10}s` : null,
           'aria-label': `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`,
           onclick: () => openDay(date),
@@ -265,6 +273,7 @@
       rows.push(el('div', { class: 'sky-row' }, ...cells));
     }
     box.replaceChildren(
+      el('p', { class: 'sky-slogan' }, t('slogan')),
       el('div', { class: 'sky-head' },
         el('button', { class: 'sky-nav', type: 'button', disabled: y <= yearMin, 'aria-label': t('prevYear'), onclick: () => { S.skyYear--; renderSky(); } }, '‹'),
         el('div', { class: 'sky-title' },
@@ -273,7 +282,30 @@
           el('span', { class: 'sky-live' }, el('i', { 'aria-hidden': 'true' }), t('skyLive'))),
         el('button', { class: 'sky-nav', type: 'button', disabled: y >= yearMax, 'aria-label': t('nextYear'), onclick: () => { S.skyYear++; renderSky(); } }, '›')),
       el('div', { class: 'sky-grid', role: 'group', 'aria-label': t('skyTitle', { year: y }) }, ...rows),
+      skyNames(y),
       el('p', { class: 'sky-hint' }, t('skyHint')));
+  }
+
+  // Names on today's star: who left a footprint today.
+  function skyNames(y) {
+    const today = localToday();
+    const line = el('button', { class: 'sky-fp', type: 'button', hidden: true, onclick: () => {
+      const fp = document.querySelector('#todayHero .fp');
+      if (fp) fp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } });
+    if (y !== Number(today.slice(0, 4))) return line;
+    api('/api/footprints/' + today).then((r) => {
+      if (!r.count) return;
+      const names = r.items.slice(0, 3).map((f) => '@' + f.username);
+      const more = r.count - names.length;
+      line.hidden = false;
+      line.replaceChildren(el('span', { class: 'sky-fp-dot', 'aria-hidden': 'true' }), '👣 ' + t('skyFp', { md: fmtShort(today) }) + ' ',
+        el('b', null, names.join(' · ')), more > 0 ? ' ' + t('skyFpMore', { n: more }) : '');
+    }).catch(() => {});
+    return line;
+  }
+  function fmtShort(date) {
+    return new Intl.DateTimeFormat(S.lang, { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(toDate(date));
   }
 
   async function renderToday() {
@@ -301,6 +333,7 @@
           d.locked ? el('p', { class: 'stage-msg' }, '🔒 ' + t('capsuleLocked', { date: fmtLong(d.date) }))
             : d.message ? el('p', { class: 'stage-msg' }, `“${d.message}”`) : null,
           el('div', { class: 'chips', style: 'justify-content:center' },
+            info.byOperator ? el('span', { class: 'chip op-chip' }, '🛠 ' + t('opChip')) : null,
             el('span', { class: 'chip gold' }, t('keeperNo', { n: d.serial })),
             el('span', { class: 'chip' }, '🎉 ' + t('cheers', { n: info.cheers }))),
           el('button', { class: 'btn btn-gold btn-block', type: 'button', style: 'margin-top:10px', onclick: () => openDay(today) }, '🎉 ' + t('stageCheer'))));
@@ -317,7 +350,8 @@
     api('/api/stats').then((s) => {
       $('#stats').replaceChildren(
         el('div', { class: 'stat' }, el('b', null, s.daysKept), el('span', null, t('statsDays'))),
-        el('div', { class: 'stat' }, el('b', null, s.keepers), el('span', null, t('statsKeepers'))));
+        el('div', { class: 'stat' }, el('b', null, s.keepers), el('span', null, t('statsKeepers'))),
+        ...(s.operatorDays ? [el('p', { class: 'stat-note' }, '🛠 ' + t('opNote', { n: s.operatorDays }))] : []));
     }).catch(() => {});
 
     api('/api/same-day/' + today.slice(5)).then((r) => {
@@ -427,7 +461,8 @@
     box.replaceChildren(
       el('div', { class: 'mine-sum' },
         el('div', { class: 'stat' }, el('b', null, days.length), el('span', null, t('mineTotal'))),
-        el('div', { class: 'stat' }, el('b', null, best), el('span', null, t('mineBest')))),
+        el('div', { class: 'stat' }, el('b', null, t('mineBestN', { n: best })), el('span', null, t('mineBest'))),
+        el('p', { class: 'stat-note' }, 'ⓘ ' + t('mineBestHelp'))),
       el('ul', { class: 'list', style: 'margin-top:12px' }, ...days.map((d) => el('li', { class: 'card day-item' },
         el('div', null,
           el('div', { class: 'd' }, fmtLong(d.date)),
@@ -529,6 +564,20 @@
         } }, '✕') : null))) : el('p', { class: 'fp-sub' }, t('fpEmpty')),
       !expanded && rest > 0 ? el('button', { class: 'link-btn fp-more', type: 'button', onclick: () => renderFootprints(box, date, true, toKeeper) }, t('fpMore', { n: rest }) + ' ›') : null,
     ].filter(Boolean));
+  }
+
+  // Footprints left on a day nobody keeps (shown above the adopt form).
+  function footprintList(date) {
+    const box = el('div', { class: 'card album', hidden: true });
+    if (date > localToday()) return box;
+    api('/api/footprints/' + date).then((r) => {
+      if (!r.count) return;
+      box.hidden = false;
+      box.replaceChildren(
+        el('h3', null, '👣 ' + t('fpOnDay'), el('small', null, ' · ' + r.count)),
+        el('ul', { class: 'album-list' }, ...r.items.slice(0, 6).map((f) => el('li', null, el('b', null, '@' + f.username, markEl(f.keeper)), el('span', null, f.text)))));
+    }).catch(() => {});
+    return box;
   }
 
   // ---------- the day's album: footprints left on a kept day ----------
@@ -900,7 +949,7 @@
       el('p', { class: 'muted', style: 'margin:0' }, fmtWeekday(date)),
     ];
     if (!info.kept && info.common) openSheet([...head, commonView(date, info)]);
-    else if (!info.kept) openSheet([...head, adoptForm(date, info)]);
+    else if (!info.kept) openSheet([...head, footprintList(date), adoptForm(date, info)]);
     else openSheet([...head, keptView(date, info)]);
   }
 
