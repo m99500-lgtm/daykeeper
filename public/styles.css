@@ -441,3 +441,14 @@ h2 { font-size: 1rem; }
 .gift-box .day-item > div { flex: 1; min-width: 0; }
 .gift-box .day-item > button { flex: none; width: auto; }
 .gift-box .day-item .d { font-family: var(--serif); font-size: 1.05rem; }
+
+/* header on small phones and large system fonts: keep the full name "Daykeeper" visible */
+@media (max-width: 420px) {
+  .brand { gap: 7px; }
+  .brand img { width: 30px; height: 30px; }
+  .brand h1 { font-size: clamp(.95rem, 4.4vw, 1.12rem); overflow: visible; text-overflow: clip; }
+  .top-actions { gap: 4px; }
+  .lang { max-width: 74px; padding: 5px 2px; font-size: .78rem; }
+  .user-chip { max-width: 78px; padding: 5px 8px; }
+}
+.lang:focus-visible { outline: 2px solid var(--indigo); outline-offset: 0; }
