@@ -231,7 +231,9 @@ app.delete('/api/admin/spend/:id', requireUser, wrap(async (req, res) => {
 
 app.get('/api/stats', wrap(async (req, res) => {
   const [serial, keepers] = await store.pipeline([['GET', 'counter:serial'], ['SCARD', 'keepers']]);
-  res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0) });
+  const kc = await keeperCounts();
+  const operatorDays = Object.entries(kc).filter(([name]) => ADMINS.includes(name.toLowerCase())).reduce((a, [, n]) => a + n, 0);
+  res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0), operatorDays });
 }));
 
 // A calendar file for one day: all-day, repeats every year, reminders 3 days before and on the day (9:00).
@@ -282,6 +284,29 @@ async function keeperCounts() {
   return out;
 }
 
+// Footprints per date for one year (how bright each star glows). Built once per year, then kept up to date.
+async function footprintCounts(y) {
+  if (!(await store.cmd('GET', `fpcount:built:${y}`))) {
+    const dates = [];
+    for (let d = new Date(Date.UTC(y, 0, 1)); d.getUTCFullYear() === y; d.setUTCDate(d.getUTCDate() + 1)) dates.push(d.toISOString().slice(0, 10));
+    const counts = await store.pipeline(dates.map((date) => ['SCARD', `fpusers:${date}`]));
+    const cmds = [];
+    dates.forEach((date, i) => { if (Number(counts[i])) cmds.push(['HSET', `fpcount:${y}`, date, String(counts[i])]); });
+    if (cmds.length) await store.pipeline(cmds);
+    await store.cmd('SET', `fpcount:built:${y}`, '1');
+  }
+  const raw = store.hashToObject(await store.cmd('HGETALL', `fpcount:${y}`));
+  const out = {};
+  Object.entries(raw).forEach(([k, v]) => { if (Number(v) > 0) out[k] = Number(v); });
+  return out;
+}
+async function bumpFootprintCount(date, delta) {
+  const y = date.slice(0, 4);
+  if (!(await store.cmd('GET', `fpcount:built:${y}`))) return; // the next full count picks it up
+  const now = Number(await store.cmd('HGET', `fpcount:${y}`, date)) || 0;
+  await store.cmd('HSET', `fpcount:${y}`, date, String(Math.max(0, now + delta)));
+}
+
 function isTodaySomewhere(date) {
   const start = Date.parse(date + 'T00:00:00Z');
   const now = Date.now();
@@ -314,6 +339,7 @@ app.post('/api/footprints/:date', requireUser, wrap(async (req, res) => {
   if (!Number(added)) return fail(res, 409, 'already_footprint');
   const fp = { id: crypto.randomBytes(6).toString('hex'), uid: req.user.uid, username: req.user.username, text, at: Date.now() };
   await store.pipeline([['LPUSH', `footprints:${date}`, JSON.stringify(fp)], ['LTRIM', `footprints:${date}`, '0', '499']]);
+  await bumpFootprintCount(date, 1);
   res.json({ ok: true });
 }));
 
@@ -326,6 +352,7 @@ app.delete('/api/footprints/:date/:id', requireUser, wrap(async (req, res) => {
   const fp = JSON.parse(raw);
   if (fp.uid !== req.user.uid && !isAdmin(req.user)) return fail(res, 403, 'not_owner');
   await store.pipeline([['LREM', `footprints:${date}`, '0', raw], ['SREM', `fpusers:${date}`, fp.uid]]);
+  await bumpFootprintCount(date, -1);
   res.json({ ok: true });
 }));
 
@@ -350,7 +377,7 @@ app.get('/api/year/:year', wrap(async (req, res) => {
   const r = yearRange();
   if (!Number.isInteger(y) || y < r.min || y > r.max) return fail(res, 400, 'year_out_of_range');
   const [flat, capsules] = await store.pipeline([['HGETALL', `yearmap:${y}`], ['SMEMBERS', `capsules:${y}`]]);
-  res.json({ ok: true, year: y, days: store.hashToObject(flat), capsules: (capsules || []).filter(isFuture) });
+  res.json({ ok: true, year: y, days: store.hashToObject(flat), capsules: (capsules || []).filter(isFuture), footprints: await footprintCounts(y) });
 }));
 
 // Who keeps the same month-day in every open year (e.g. every March 14 from -10 to +10 years).
@@ -384,6 +411,7 @@ app.get('/api/day/:date', wrap(async (req, res) => {
   const kc = await keeperCounts();
   const publicWishes = (viewer) => wishes.map(({ uid, ...w }) => ({ ...w, keeper: kc[w.username] || 0, mine: Boolean(viewer && viewer.uid === uid) }));
   out.keeperMarks = day ? kc[day.username] || 0 : 0;
+  out.byOperator = Boolean(day && ADMINS.includes(String(day.username).toLowerCase()));
 
   // An everyone's day with no keeper: open to wishes from all.
   if (!day && common) {
