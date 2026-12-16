@@ -411,3 +411,22 @@ h2 { font-size: 1rem; }
 .stage { margin-top: 30px; }
 
 .sky-slogan { margin: 0 0 8px; text-align: center; font-family: var(--serif); font-size: .92rem; font-weight: 700; color: #FFE7A8; letter-spacing: .02em; text-shadow: 0 0 10px rgba(244,183,64,.45); }
+
+/* tabs scroll with the page so they never cover a card title */
+.tabs { position: static; }
+/* header: short language label so the name fits */
+.lang { max-width: 72px; padding: 6px 4px; }
+.brand h1 { overflow: visible; }
+/* operator adoption */
+.chip.op-chip { background: #EEF1F6; color: #3D4A63; border: 1px dashed #AFBCD0; }
+.stat-note { grid-column: 1 / -1; margin: 0; font-size: .76rem; color: var(--muted); text-align: center; }
+/* stars glow with footprints */
+.star.fp1 { background: rgba(255,255,255,.55); box-shadow: 0 0 5px 1px rgba(255,255,255,.5); }
+.star.fp2 { background: rgba(255,255,255,.8); box-shadow: 0 0 8px 2px rgba(255,255,255,.7); }
+.star.fp3 { background: #fff; box-shadow: 0 0 12px 4px rgba(255,255,255,.9); }
+.star.lit.fp1, .star.lit.fp2, .star.lit.fp3 { background: #F4B740; box-shadow: 0 0 10px 3px rgba(255,214,120,.95); }
+/* names on today's star */
+.sky-fp { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; width: 100%; margin: 8px 0 0; padding: 6px 10px;
+  border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: rgba(255,255,255,.07); color: rgba(255,255,255,.85); font-size: .76rem; cursor: pointer; }
+.sky-fp b { color: #FFE7A8; }
+.sky-fp-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 8px 2px rgba(255,255,255,.9); }
