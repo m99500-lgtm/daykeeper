@@ -1,3 +1,4 @@
+[README.md](https://github.com/user-attachments/files/36445585/README.md)
 # Daykeeper: One date, one keeper.
 
 **Live app:** https://daykeeper-navy.vercel.app (open in Pi Browser to sign in and keep a day)
@@ -17,6 +18,7 @@ A kept day is a keepsake, not an investment: it cannot be resold or transferred 
 - **Everyone's days**: New Year's Day (every year), Pi Day and Pi2Day of 2019 can't be kept by one person; anyone keeps them together with one line, and gets a group card with every name
 - **New Year event**: countdown banner through December, group card, fireworks on January 1
 - **Find my birthday stars**: one month-day across every open year, with a share card (nothing is saved)
+- **Gift a day**: add another Pioneer's username; their name shows on the day and the certificate, the payer stays the keeper, and the receiver can take their name off
 - **Time capsule**: a future day's message can stay sealed until that day begins
 - **Share preview**: link cards on X and other apps show the Daykeeper image
 - **Where the Pi goes**: total collected, share per category, real uses recorded with blockchain links (admin only can add records)
@@ -48,6 +50,7 @@ public/             App pages, logo, privacy.html, terms.html
 | `PI_API_KEY` | (secret) | Mainnet API key from the Pi Developer Portal |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | (auto) | Added by connecting Upstash for Redis |
 | `MIN_PRICE_PI` | `1` | Minimum Pi to keep a day |
+| `MAX_PRICE_PI` | `314` | Maximum Pi for one day (default 314) |
 | `ADMIN_USERNAMES` | `yourname` | Pi usernames that can moderate and add use records |
 | `ALLOC_OPS` / `ALLOC_COMMUNITY` / `ALLOC_ECOSYSTEM` | `50` / `30` / `20` | Published shares (%), should add up to 100 |
 
@@ -81,6 +84,7 @@ Daykeeper는 Pi로 달력의 하루를 입양하는 앱이에요. 날짜 하나�
 - 모두의 날: 매년 1월 1일, 2019년 3월 14일·6월 28일은 입양할 수 없고, 누구나 한마디로 함께 지켜요 (단체 기념 카드)
 - 새해 이벤트: 12월 내내 카운트다운, 1월 1일 불꽃놀이
 - 내 생일 별 찾기: 21년 치 내 생일 별과 공유 카드 (생일은 저장 안 함)
+- 하루 선물하기: 받는 분의 Pi 아이디를 넣으면 그날과 인증서에 이름이 함께 나와요 (지킴이는 그대로, 받는 분은 언제든 이름 빼기 가능)
 - 타임캡슐: 미래의 날 메시지를 그날까지 잠가 둘 수 있어요
 - 입양한 날은 기념이지 투자가 아니에요. 되팔거나 넘길 수 없고 수익도 없어요.
 
