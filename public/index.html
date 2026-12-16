@@ -22,14 +22,16 @@
   <link rel="stylesheet" href="/styles.css?v=20261216">
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 <style>
-/* 같은 작가의 앱 (디부타데스 · Daykeeper · Hangle) — 서로 오가는 길 */
-.family{margin:22px 0 8px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--card);text-align:center}
-.fam-title{display:block;font-size:12px;font-weight:700;color:var(--muted,var(--sub));margin-bottom:8px;letter-spacing:.02em}
-.fam-links{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
-.fam-a{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px 6px 6px;border:1px solid var(--line);border-radius:999px;color:var(--ink);text-decoration:none;font-size:13px;font-weight:600;background:transparent}
+/* 한 가족 앱 (디부타데스 · Daykeeper · Hangle) — 서로 오가는 길 */
+.family{margin:22px 0 8px;padding:14px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);text-align:center}
+.fam-title{display:block;font-size:12px;font-weight:700;color:var(--muted,var(--sub));margin-bottom:10px;letter-spacing:.04em}
+.fam-links{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:620px;margin:0 auto}
+.fam-a{flex:1 1 240px;max-width:300px;box-sizing:border-box;display:grid;grid-template-columns:36px 1fr 12px;align-items:center;column-gap:12px;min-height:52px;padding:8px 12px 8px 8px;border:1px solid var(--line);border-radius:14px;color:var(--ink);text-decoration:none;text-align:left;background:transparent}
 .fam-a:active{opacity:.7}
-.fam-a img,.fam-a .fam-ic{width:28px;height:28px;border-radius:8px;display:block;flex:none}
-.fam-a small{font-weight:400;color:var(--muted,var(--sub))}
+.fam-a img,.fam-a .fam-ic{width:36px;height:36px;border-radius:10px;display:block}
+.fam-a > span{display:flex;flex-direction:column;justify-content:center;min-width:0;font-size:14px;font-weight:700;line-height:1.25}
+.fam-a small{font-size:12px;font-weight:400;color:var(--muted,var(--sub));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fam-a::after{content:"›";font-size:18px;line-height:1;color:var(--muted,var(--sub));text-align:right}
 html:not([lang="ko"]) .family .fam-hg{display:none}
 </style>
 </head>
