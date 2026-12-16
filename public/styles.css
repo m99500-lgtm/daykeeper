@@ -430,3 +430,14 @@ h2 { font-size: 1rem; }
   border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: rgba(255,255,255,.07); color: rgba(255,255,255,.85); font-size: .76rem; cursor: pointer; }
 .sky-fp b { color: #FFE7A8; }
 .sky-fp-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 8px 2px rgba(255,255,255,.9); }
+
+/* gift a day */
+.gift-line { color: #6B4A00; font-weight: 700; margin: 2px 0 6px; }
+.gift-wrap { display: flex; flex-direction: column; gap: 6px; }
+.gift-field[hidden] { display: none; }
+.gift-box h3 { margin-top: 0; }
+.gift-box .day-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(43, 36, 102, 0.1); }
+.gift-box .day-item:first-child { border-top: 0; }
+.gift-box .day-item > div { flex: 1; min-width: 0; }
+.gift-box .day-item > button { flex: none; width: auto; }
+.gift-box .day-item .d { font-family: var(--serif); font-size: 1.05rem; }
