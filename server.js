@@ -12,7 +12,7 @@ app.use(express.json({ limit: '20kb' }));
 
 // ---------- settings (change in Vercel > Settings > Environment Variables) ----------
 const MIN_PRICE = Number(process.env.MIN_PRICE_PI || 1); // minimum Pi to keep a day
-const MAX_PRICE = Number(process.env.MAX_PRICE_PI || 10000); // guard against typos
+const MAX_PRICE = Number(process.env.MAX_PRICE_PI || 314); // upper limit per day, guards against typos
 const YEAR_SPAN = 10; // past and future years open for keeping
 const ADMINS = (process.env.ADMIN_USERNAMES || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const FOOTPRINT_MAX = 60;
@@ -52,6 +52,11 @@ function cleanText(v, max) {
   if (typeof v !== 'string') return '';
   const s = v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return [...s].slice(0, max).join('');
+}
+// A Pi username for a gifted day (letters, numbers, _ . -), without the leading @.
+function cleanUsername(v) {
+  const s = String(v || '').trim().replace(/^@+/, '');
+  return /^[A-Za-z0-9_.-]{2,30}$/.test(s) ? s : null;
 }
 function cleanOptions(arr) {
   if (!Array.isArray(arr)) return [];
@@ -142,6 +147,7 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     question: draft.question || '',
     options: draft.question ? draft.options || [] : [],
     capsule: Boolean(draft.capsule),
+    giftTo: draft.giftTo || '',
     serial,
     txid: txid || '',
     paymentId,
@@ -153,6 +159,7 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     ['HSET', `yearmap:${date.slice(0, 4)}`, date, username],
     day.capsule ? ['SADD', `capsules:${date.slice(0, 4)}`, date] : ['GET', '__none__'],
     ['SADD', `user:${uid}:days`, date],
+    day.giftTo ? ['SADD', `gifts:${day.giftTo.toLowerCase()}`, date] : ['GET', '__none__'],
     ['SADD', 'keepers', uid],
     ['INCRBY', 'total:pi', String(Math.round(roundPi(amount) * PI_UNIT))],
     ['DEL', `lock:${date}`, `draft:${uid}:${date}`],
@@ -448,6 +455,7 @@ app.get('/api/day/:date', wrap(async (req, res) => {
     ]);
     out.viewer = {
       isOwner: viewer.uid === day.uid,
+      isGiftee: Boolean(day.giftTo && day.giftTo.toLowerCase() === String(viewer.username).toLowerCase()),
       isAdmin: isAdmin(viewer),
       cheered: Boolean(Number(cheered)),
       myVote: myVote === null ? null : Number(myVote),
@@ -464,7 +472,27 @@ app.get('/api/my-days', requireUser, wrap(async (req, res) => {
     const streak = streakFor(dates, d.date);
     return { ...publicDay(d, req.user), streak, badge: badgeFor(streak) };
   });
-  res.json({ ok: true, days });
+  // Days other people gifted to me (by my Pi username).
+  const giftDates = ((await store.cmd('SMEMBERS', `gifts:${String(req.user.username).toLowerCase()}`)) || []).sort();
+  const giftRaws = giftDates.length ? await store.cmd('MGET', ...giftDates.map((d) => `day:${d}`)) : [];
+  const gifts = giftRaws.map((r) => (r ? JSON.parse(r) : null))
+    .filter((d) => d && d.giftTo && d.giftTo.toLowerCase() === String(req.user.username).toLowerCase())
+    .map((d) => publicDay(d, req.user));
+  res.json({ ok: true, days, gifts });
+}));
+
+// The person a day was gifted to can take their name off it.
+app.delete('/api/day/:date/gift', requireUser, wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  const day = await store.getJSON(`day:${date}`);
+  if (!day || !day.giftTo) return fail(res, 404, 'not_found');
+  const me = String(req.user.username).toLowerCase();
+  if (day.giftTo.toLowerCase() !== me && !isAdmin(req.user)) return fail(res, 403, 'not_allowed');
+  const lc = day.giftTo.toLowerCase();
+  day.giftTo = '';
+  await store.pipeline([['SET', `day:${date}`, JSON.stringify(day)], ['SREM', `gifts:${lc}`, date]]);
+  res.json({ ok: true });
 }));
 
 // Step 1: hold the date for 10 minutes while the Pi wallet opens.
@@ -491,7 +519,14 @@ app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
     question,
     options: question ? options : [],
     capsule: Boolean(req.body.capsule) && isFuture(date),
+    giftTo: '',
   };
+  if (req.body.giftTo) {
+    const to = cleanUsername(req.body.giftTo);
+    if (!to) return fail(res, 400, 'invalid_gift_name');
+    if (to.toLowerCase() === String(req.user.username).toLowerCase()) return fail(res, 400, 'gift_self');
+    draft.giftTo = to;
+  }
   await store.setJSON(`draft:${req.user.uid}:${date}`, draft, 'EX', '3600');
   res.json({ ok: true, amount, memo: `Daykeeper: keep ${date}`, metadata: { app: 'daykeeper', date } });
 }));
