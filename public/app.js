@@ -159,6 +159,7 @@
     if (!S.user) { S.myDates = new Set(); return []; }
     const r = await api('/api/my-days');
     S.myDates = new Set(r.days.map((d) => d.date));
+    S.myGifts = r.gifts || [];
     return r.days;
   }
 
@@ -228,6 +229,7 @@
     return el('div', { class: 'keeper-card' },
       el('div', { class: 'muted small' }, t('keeper')),
       el('div', { class: 'keeper-name' }, '@' + d.username, markEl(info.keeperMarks)),
+      d.giftTo ? el('div', { class: 'gift-line' }, '🎁 ' + t('giftFor', { name: d.giftTo })) : null,
       d.locked
         ? el('p', { class: 'keeper-msg capsule-msg' }, '🔒 ' + t('capsuleLocked', { date: fmtLong(d.date) }))
         : d.message ? el('p', { class: 'keeper-msg' }, `“${d.message}”`) : null,
@@ -452,13 +454,21 @@
     }
     let days = [];
     try { days = await loadMyDates(); } catch { /* offline */ }
+    const gifts = S.myGifts || [];
+    const giftBox = gifts.length ? el('div', { class: 'card gift-box' },
+      el('h3', null, '🎁 ' + t('giftsMine', { n: gifts.length })),
+      el('ul', { class: 'list' }, ...gifts.map((d) => el('li', { class: 'day-item' },
+        el('div', null,
+          el('div', { class: 'd' }, fmtLong(d.date)),
+          el('div', { class: 'muted small' }, t('giftFrom', { name: d.username }))),
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => openDay(d.date) }, t('open')))))) : null;
     if (!days.length) {
-      box.replaceChildren(el('div', { class: 'card' }, el('p', null, t('mineEmpty')),
-        el('button', { class: 'btn btn-gold', type: 'button', onclick: () => show('calendar') }, '▦ ' + t('tabCalendar'))));
+      box.replaceChildren(...[giftBox, el('div', { class: 'card' }, el('p', null, t('mineEmpty')),
+        el('button', { class: 'btn btn-gold', type: 'button', onclick: () => show('calendar') }, '▦ ' + t('tabCalendar')))].filter(Boolean));
       return;
     }
     const best = Math.max(...days.map((d) => d.streak));
-    box.replaceChildren(
+    box.replaceChildren(...[giftBox,
       el('div', { class: 'mine-sum' },
         el('div', { class: 'stat' }, el('b', null, days.length), el('span', null, t('mineTotal'))),
         el('div', { class: 'stat' }, el('b', null, t('mineBestN', { n: best })), el('span', null, t('mineBest'))),
@@ -468,10 +478,11 @@
           el('div', { class: 'd' }, fmtLong(d.date)),
           el('div', { class: 'chips' },
             el('span', { class: 'chip gold' }, '✦ ' + t('keptWith', { amount: fmtPi(d.amount) })),
+            d.giftTo ? el('span', { class: 'chip' }, '🎁 @' + d.giftTo) : null,
             badgeChip(d.badge, d.streak))),
         el('div', { class: 'row', style: 'flex:none;flex-direction:column;gap:6px' },
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => openDay(d.date) }, t('open')),
-          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => showCertificate(d) }, t('certificate')))))));
+          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => showCertificate(d) }, t('certificate'))))))].filter(Boolean));
   }
 
   function renderAbout() {
@@ -669,23 +680,12 @@
 
   // ---------- add my day to the phone's calendar ----------
   function calendarCard(date) {
-    const ymd = date.replace(/-/g, '');
-    const nextDay = (() => { const x = toDate(date); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10).replace(/-/g, ''); })();
-    const appUrl = location.origin;
-    const text = t('calTitle', { date: fmtLong(date) });
-    const details = t('calDetails') + '\n' + appUrl;
-    const g = 'https://calendar.google.com/calendar/render?action=TEMPLATE'
-      + '&text=' + encodeURIComponent(text)
-      + '&dates=' + ymd + '/' + nextDay
-      + '&details=' + encodeURIComponent(details)
-      + '&recur=' + encodeURIComponent('RRULE:FREQ=YEARLY');
     const ics = `/api/ics/${date}?lang=${encodeURIComponent(S.lang)}`;
     return el('div', { class: 'card cal-card' },
       el('h3', null, '🔔 ' + t('calHead')),
       el('p', { class: 'muted small', style: 'margin:0 0 8px' }, t('calHelp')),
       el('div', { class: 'row' },
-        el('a', { class: 'btn btn-primary btn-sm', href: ics, download: `daykeeper-${date}.ics` }, '📅 ' + t('calIcs')),
-        el('a', { class: 'btn btn-ghost btn-sm', href: g, target: '_blank', rel: 'noopener' }, 'Google ' + t('calGoogle'))));
+        el('a', { class: 'btn btn-primary btn-sm', href: ics, download: `daykeeper-${date}.ics` }, '📅 ' + t('calIcs'))));
   }
 
   // ---------- New Year event: count down to everyone's New Year's Day ----------
@@ -1010,14 +1010,24 @@
     const opts = [1, 2, 3, 4].map((n) => el('input', { type: 'text', maxlength: c.limits.option, 'aria-label': t('optionLabel', { n }), placeholder: t('optionLabel', { n }), value: (d0.options || [])[n - 1] || '' }));
     const agree = el('input', { id: 'agree', type: 'checkbox', checked: Boolean(d0.agreed) });
     const capsule = el('input', { id: 'capsule', type: 'checkbox', checked: Boolean(d0.capsule) });
+    const gift = el('input', { id: 'gift', type: 'checkbox', checked: Boolean(d0.giftTo) });
+    const giftTo = el('input', { id: 'giftTo', type: 'text', maxlength: 30, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: t('giftToPh'), value: d0.giftTo || '', 'aria-label': t('giftToPh') });
+    const giftField = el('div', { class: 'field gift-field', hidden: !d0.giftTo }, giftTo, el('small', { class: 'muted' }, t('giftHelp')));
+    const giftBox = el('div', { class: 'gift-wrap' },
+      el('label', { class: 'check', for: 'gift' }, gift, el('span', null, el('b', null, '🎁 ' + t('giftLabel')))),
+      giftField);
+    const giftName = () => giftTo.value.trim().replace(/^@+/, '');
+    const giftOk = () => !gift.checked || /^[A-Za-z0-9_.-]{2,30}$/.test(giftName());
     const capsuleBox = isFutureDate(date) ? el('label', { class: 'check capsule-box', for: 'capsule' }, capsule,
       el('span', null, el('b', null, '💌 ' + t('capsuleLabel')), el('br'), el('small', { class: 'muted' }, t('capsuleHelp', { date: fmtLong(date) })))) : null;
     const submit = el('button', { class: 'btn btn-primary btn-block', type: 'submit', disabled: true }, '👁 ' + t('previewBtn'));
     const sync = () => {
       const v = Number(amount.value);
       const okAmt = Number.isFinite(v) && v >= c.minPrice && v <= c.maxPrice;
-      submit.disabled = !(okAmt && agree.checked);
+      submit.disabled = !(okAmt && agree.checked && giftOk());
     };
+    gift.addEventListener('change', () => { giftField.hidden = !gift.checked; if (gift.checked) giftTo.focus(); sync(); });
+    giftTo.addEventListener('input', sync);
     amount.addEventListener('input', sync);
     agree.addEventListener('change', sync);
     const quick = [c.minPrice, c.minPrice * 3, c.minPrice * 5, c.minPrice * 10].map((v) =>
@@ -1028,7 +1038,9 @@
       const question = q.value.trim();
       const options = question ? opts.map((o) => o.value.trim()).filter(Boolean) : [];
       if (question && options.length < 2) { toast(errText('need_two_options')); return; }
-      showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true, capsule: Boolean(capsuleBox && capsule.checked) });
+      const to = gift.checked ? giftName() : '';
+      if (to && S.user && to.toLowerCase() === S.user.username.toLowerCase()) { toast(errText('gift_self')); return; }
+      showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true, capsule: Boolean(capsuleBox && capsule.checked), giftTo: to });
     } },
       el('p', { class: 'card', style: 'margin:0' }, '✦ ' + t('waiting')),
       el('div', { class: 'field' },
@@ -1036,6 +1048,7 @@
         el('div', { class: 'amount-row' }, amount, el('span', null, 'Pi')),
         el('div', { class: 'quick' }, ...quick),
         el('small', { id: 'amtHelp', class: 'muted' }, t('amountHelp', { min: minS }))),
+      giftBox,
       el('div', { class: 'field' }, el('label', { for: 'msg' }, t('messageLabel')), msg, msgCount),
       capsuleBox,
       el('details', { class: 'q', open: Boolean(d0.question) }, el('summary', null, t('addQuestion')),
@@ -1064,7 +1077,7 @@
     let nextNo = '?';
     try { const s = await api('/api/stats'); nextNo = s.daysKept + 1; } catch { /* keep ? */ }
     const name = S.user ? S.user.username : t('previewYou');
-    const fake = { date, username: name, amount: draft.amount, message: draft.message, serial: nextNo, capsule: draft.capsule, sealed: draft.capsule };
+    const fake = { date, username: name, amount: draft.amount, message: draft.message, serial: nextNo, capsule: draft.capsule, sealed: draft.capsule, giftTo: draft.giftTo || '' };
     const cert = await drawCertificate({ ...fake, streak: 1, badge: null, txid: '' }, true);
     const pay = el('button', { class: 'btn btn-primary btn-block', type: 'button' }, t('keepFor', { amount: fmtPi(draft.amount) }));
     pay.addEventListener('click', async () => {
@@ -1176,6 +1189,19 @@
         v.isOwner ? el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => showCertificate({ ...d, streak: info.streak, badge: info.badge }) }, '📜 ' + t('certificate')) : null));
     }
     if (v.isOwner) parts.push(calendarCard(date));
+    // the person this day was gifted to
+    if (v.isGiftee) {
+      parts.push(el('div', { class: 'card gift-box' },
+        el('p', { style: 'margin:0 0 8px' }, '🎁 ' + t('giftForYou', { name: d.username })),
+        el('div', { class: 'row' },
+          el('button', { class: 'btn btn-gold btn-sm', type: 'button', onclick: () => showCertificate({ ...d, streak: info.streak, badge: info.badge }) }, '📜 ' + t('certificate')),
+          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async (e) => {
+            const btn = e.currentTarget;
+            if (!btn.dataset.sure) { btn.dataset.sure = '1'; btn.textContent = t('giftRemoveAsk'); return; }
+            try { await api(`/api/day/${date}/gift`, { method: 'DELETE' }); toast(t('giftRemoved')); await loadMyDates(); openDay(date); } catch (e) { toast(errText(e.code)); }
+          } }, t('giftRemove')))));
+      parts.push(calendarCard(date));
+    }
     if (d.txid && !String(d.txid).startsWith('faketx_')) {
       parts.push(el('p', { class: 'small' }, el('a', { href: `https://blockexplorer.minepi.com/mainnet/transactions/${encodeURIComponent(d.txid)}`, target: '_blank', rel: 'noopener' }, '⛓ ' + t('onChain'))));
     }
@@ -1260,6 +1286,11 @@
     x.fillStyle = '#4B3FD8'; x.font = `800 78px ${sans}`;
     x.fillText('@' + d.username, W / 2, 810);
     let y = 900;
+    if (d.giftTo) {
+      x.fillStyle = '#6B4A00'; x.font = `700 42px ${sans}`;
+      x.fillText('🎁 ' + t('giftFor', { name: d.giftTo }), W / 2, 875);
+      y = 950;
+    }
     if (d.message) {
       x.fillStyle = '#1E1A3C'; x.font = `italic 400 44px ${serif}`;
       wrapLines(x, `“${d.message}”`, W - 260).slice(0, 3).forEach((l) => { x.fillText(l, W / 2, y); y += 58; });
@@ -1319,7 +1350,7 @@
 
   async function init() {
     S.lang = pickLang();
-    try { S.config = (await api('/api/config')); } catch { S.config = { minPrice: 1, maxPrice: 10000, yearMin: new Date().getFullYear() - 10, yearMax: new Date().getFullYear() + 10, limits: { message: 80, question: 60, option: 24, wish: 60 }, allocation: [], commonDays: [] }; }
+    try { S.config = (await api('/api/config')); } catch { S.config = { minPrice: 1, maxPrice: 314, yearMin: new Date().getFullYear() - 10, yearMax: new Date().getFullYear() + 10, limits: { message: 80, question: 60, option: 24, wish: 60 }, allocation: [], commonDays: [] }; }
     const now = new Date();
     S.calYear = Math.min(Math.max(now.getFullYear(), S.config.yearMin), S.config.yearMax);
     S.calMonth = now.getMonth();
