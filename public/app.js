@@ -918,7 +918,8 @@
     const show = async (n, len, q) => {
       out.replaceChildren(el('p', { class: 'pi-kept' }, t('piLoading')));
       let ctx;
-      try { ctx = await piContext(n, len, 7); } catch { out.replaceChildren(el('p', { class: 'pi-kept' }, t('piLoadFail'))); return; }
+      let digit;
+      try { ctx = await piContext(n, len, 7); digit = await piSlice(n - 1, n); } catch { out.replaceChildren(el('p', { class: 'pi-kept' }, t('piLoadFail'))); return; }
       S.piCtx['pi:' + n] = len === 1 ? ctx : null;
       let map = S.piMap;
       if (!map) { try { map = (await api('/api/pi/map')).kept; S.piMap = map; } catch { map = {}; } }
@@ -928,7 +929,9 @@
       out.replaceChildren(
         el('div', { class: 'pi-res' },
           el('p', { class: 'pi-res-pos' }, q ? t('piFoundAt', { q, n: fmtNum(n) }) : t('piPos', { n: fmtNum(n) })),
+          q ? null : el('p', { class: 'pi-digit' }, t('piDigitIs', { n: fmtNum(n) }), el('b', null, digit)),
           el('p', { class: 'pi-ctx' }, ctx),
+          q ? el('p', { class: 'pi-note' }, t('piKeepNote', { n: fmtNum(n), d: digit })) : null,
           el('p', { class: 'pi-who' }, mine ? '★ ' + t('cellMine') : who ? t('piKeptBy', { name: who }) : t('piFree')),
           el('button', { class: 'btn ' + (who ? 'btn-ghost-dark' : 'btn-gold') + ' btn-block', type: 'button', onclick: () => openDay(id) },
             who ? t('open') : '✦ ' + t('piKeep', { n: fmtNum(n) }))));
