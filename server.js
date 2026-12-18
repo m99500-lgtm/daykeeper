@@ -12,7 +12,7 @@ app.use(express.json({ limit: '20kb' }));
 
 // ---------- settings (change in Vercel > Settings > Environment Variables) ----------
 const MIN_PRICE = Number(process.env.MIN_PRICE_PI || 1); // minimum Pi to keep a day
-const MAX_PRICE = Number(process.env.MAX_PRICE_PI || 314); // upper limit per day, guards against typos
+const MAX_PRICE = Number(process.env.MAX_PRICE_PI || 10000); // guard against typos
 const YEAR_SPAN = 10; // past and future years open for keeping
 const ADMINS = (process.env.ADMIN_USERNAMES || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const FOOTPRINT_MAX = 60;
@@ -48,15 +48,19 @@ function isValidDate(s) {
   const r = yearRange();
   return y >= r.min && y <= r.max;
 }
+// π positions: 'pi:314' = the 314th digit after the decimal point (3.1415… → 1 is digit 1).
+const PI_MAX = 30000000;
+function isPiId(s) {
+  const m = typeof s === 'string' && /^pi:([1-9]\d{0,7})$/.exec(s);
+  return Boolean(m) && Number(m[1]) <= PI_MAX;
+}
+const piNum = (s) => Number(s.slice(3));
+// Anything that can be kept: a calendar date or a π position.
+const isValidTarget = (s) => isValidDate(s) || isPiId(s);
 function cleanText(v, max) {
   if (typeof v !== 'string') return '';
   const s = v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return [...s].slice(0, max).join('');
-}
-// A Pi username for a gifted day (letters, numbers, _ . -), without the leading @.
-function cleanUsername(v) {
-  const s = String(v || '').trim().replace(/^@+/, '');
-  return /^[A-Za-z0-9_.-]{2,30}$/.test(s) ? s : null;
 }
 function cleanOptions(arr) {
   if (!Array.isArray(arr)) return [];
@@ -71,19 +75,22 @@ function validAmount(n) {
 }
 // A time-capsule message opens when the date begins anywhere on Earth (UTC+14).
 function opensAt(date) {
+  if (isPiId(date)) return 0; // π positions have no time capsule
   const [y, m, d] = date.split('-').map(Number);
   return Date.UTC(y, m - 1, d) - 14 * 3600e3;
 }
 const isFuture = (date) => Date.now() < opensAt(date);
 function commonFor(date) {
+  if (isPiId(date)) return null;
   return COMMON_DAYS.find((c) => c.date === date || (c.md && c.md === date.slice(5))) || null;
 }
 const isAdmin = (user) => Boolean(user && ADMINS.includes(String(user.username).toLowerCase()));
 
 // Consecutive years the keeper holds the same month-day, counted through `date`.
 function streakFor(keptDates, date) {
+  if (isPiId(date)) return 1;
   const md = date.slice(5);
-  const years = new Set(keptDates.filter((d) => d.slice(5) === md).map((d) => Number(d.slice(0, 4))));
+  const years = new Set(keptDates.filter((d) => isValidDate(d) && d.slice(5) === md).map((d) => Number(d.slice(0, 4))));
   const y = Number(date.slice(0, 4));
   let run = 1;
   for (let k = y - 1; years.has(k); k--) run++;
@@ -147,7 +154,6 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     question: draft.question || '',
     options: draft.question ? draft.options || [] : [],
     capsule: Boolean(draft.capsule),
-    giftTo: draft.giftTo || '',
     serial,
     txid: txid || '',
     paymentId,
@@ -156,10 +162,9 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
   const set = await store.cmd('SET', `day:${date}`, JSON.stringify(day), 'NX');
   if (set !== 'OK') return finalizeAdoption({ uid, username, date, paymentId, txid, amount });
   await store.pipeline([
-    ['HSET', `yearmap:${date.slice(0, 4)}`, date, username],
-    day.capsule ? ['SADD', `capsules:${date.slice(0, 4)}`, date] : ['GET', '__none__'],
+    isPiId(date) ? ['HSET', 'pimap', String(piNum(date)), username] : ['HSET', `yearmap:${date.slice(0, 4)}`, date, username],
+    day.capsule && !isPiId(date) ? ['SADD', `capsules:${date.slice(0, 4)}`, date] : ['GET', '__none__'],
     ['SADD', `user:${uid}:days`, date],
-    day.giftTo ? ['SADD', `gifts:${day.giftTo.toLowerCase()}`, date] : ['GET', '__none__'],
     ['SADD', 'keepers', uid],
     ['INCRBY', 'total:pi', String(Math.round(roundPi(amount) * PI_UNIT))],
     ['DEL', `lock:${date}`, `draft:${uid}:${date}`],
@@ -280,6 +285,7 @@ async function keeperCounts() {
       const map = store.hashToObject(await store.cmd('HGETALL', `yearmap:${y}`));
       Object.values(map).forEach((name) => { counts[name] = (counts[name] || 0) + 1; });
     }
+    Object.values(store.hashToObject(await store.cmd('HGETALL', 'pimap'))).forEach((name) => { counts[name] = (counts[name] || 0) + 1; });
     const cmds = Object.entries(counts).map(([name, n]) => ['HSET', 'keepercount', name, String(n)]);
     if (cmds.length) await store.pipeline(cmds);
     await store.cmd('SET', 'keepercount:built', '1');
@@ -387,6 +393,11 @@ app.get('/api/year/:year', wrap(async (req, res) => {
   res.json({ ok: true, year: y, days: store.hashToObject(flat), capsules: (capsules || []).filter(isFuture), footprints: await footprintCounts(y) });
 }));
 
+// Every kept π position → keeper name.
+app.get('/api/pi/map', wrap(async (req, res) => {
+  res.json({ ok: true, max: PI_MAX, kept: store.hashToObject(await store.cmd('HGETALL', 'pimap')) });
+}));
+
 // Who keeps the same month-day in every open year (e.g. every March 14 from -10 to +10 years).
 app.get('/api/same-day/:md', wrap(async (req, res) => {
   const { md } = req.params;
@@ -402,7 +413,7 @@ app.get('/api/same-day/:md', wrap(async (req, res) => {
 
 app.get('/api/day/:date', wrap(async (req, res) => {
   const { date } = req.params;
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   const viewer = await authUser(req);
   const [dayRaw, lock, cheers, votesFlat, wishesRaw] = await store.pipeline([
     ['GET', `day:${date}`],
@@ -455,7 +466,6 @@ app.get('/api/day/:date', wrap(async (req, res) => {
     ]);
     out.viewer = {
       isOwner: viewer.uid === day.uid,
-      isGiftee: Boolean(day.giftTo && day.giftTo.toLowerCase() === String(viewer.username).toLowerCase()),
       isAdmin: isAdmin(viewer),
       cheered: Boolean(Number(cheered)),
       myVote: myVote === null ? null : Number(myVote),
@@ -472,33 +482,13 @@ app.get('/api/my-days', requireUser, wrap(async (req, res) => {
     const streak = streakFor(dates, d.date);
     return { ...publicDay(d, req.user), streak, badge: badgeFor(streak) };
   });
-  // Days other people gifted to me (by my Pi username).
-  const giftDates = ((await store.cmd('SMEMBERS', `gifts:${String(req.user.username).toLowerCase()}`)) || []).sort();
-  const giftRaws = giftDates.length ? await store.cmd('MGET', ...giftDates.map((d) => `day:${d}`)) : [];
-  const gifts = giftRaws.map((r) => (r ? JSON.parse(r) : null))
-    .filter((d) => d && d.giftTo && d.giftTo.toLowerCase() === String(req.user.username).toLowerCase())
-    .map((d) => publicDay(d, req.user));
-  res.json({ ok: true, days, gifts });
-}));
-
-// The person a day was gifted to can take their name off it.
-app.delete('/api/day/:date/gift', requireUser, wrap(async (req, res) => {
-  const { date } = req.params;
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
-  const day = await store.getJSON(`day:${date}`);
-  if (!day || !day.giftTo) return fail(res, 404, 'not_found');
-  const me = String(req.user.username).toLowerCase();
-  if (day.giftTo.toLowerCase() !== me && !isAdmin(req.user)) return fail(res, 403, 'not_allowed');
-  const lc = day.giftTo.toLowerCase();
-  day.giftTo = '';
-  await store.pipeline([['SET', `day:${date}`, JSON.stringify(day)], ['SREM', `gifts:${lc}`, date]]);
-  res.json({ ok: true });
+  res.json({ ok: true, days });
 }));
 
 // Step 1: hold the date for 10 minutes while the Pi wallet opens.
 app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
   const { date } = req.body || {};
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   const amount = validAmount(req.body.amount);
   if (amount === null) return fail(res, 400, 'invalid_amount', { minPrice: MIN_PRICE, maxPrice: MAX_PRICE });
   if (await store.cmd('GET', `day:${date}`)) return fail(res, 409, 'already_kept');
@@ -519,21 +509,15 @@ app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
     question,
     options: question ? options : [],
     capsule: Boolean(req.body.capsule) && isFuture(date),
-    giftTo: '',
   };
-  if (req.body.giftTo) {
-    const to = cleanUsername(req.body.giftTo);
-    if (!to) return fail(res, 400, 'invalid_gift_name');
-    if (to.toLowerCase() === String(req.user.username).toLowerCase()) return fail(res, 400, 'gift_self');
-    draft.giftTo = to;
-  }
   await store.setJSON(`draft:${req.user.uid}:${date}`, draft, 'EX', '3600');
-  res.json({ ok: true, amount, memo: `Daykeeper: keep ${date}`, metadata: { app: 'daykeeper', date } });
+  const memo = isPiId(date) ? `Daykeeper: keep pi digit #${piNum(date)}` : `Daykeeper: keep ${date}`;
+  res.json({ ok: true, amount, memo, metadata: { app: 'daykeeper', date } });
 }));
 
 app.post('/api/adopt/release', requireUser, wrap(async (req, res) => {
   const { date } = req.body || {};
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   const holder = await store.cmd('GET', `lock:${date}`);
   if (holder === req.user.uid) await store.cmd('DEL', `lock:${date}`);
   res.json({ ok: true });
@@ -546,7 +530,7 @@ app.post('/api/payments/approve', requireUser, wrap(async (req, res) => {
   const p = await pi.getPayment(paymentId);
   if (!p) return fail(res, 404, 'payment_not_found');
   const date = p.metadata && p.metadata.date;
-  if (p.user_uid !== req.user.uid || !p.metadata || p.metadata.app !== 'daykeeper' || !isValidDate(date)) {
+  if (p.user_uid !== req.user.uid || !p.metadata || p.metadata.app !== 'daykeeper' || !isValidTarget(date)) {
     return fail(res, 400, 'payment_mismatch');
   }
   const [holder, draft] = await Promise.all([store.cmd('GET', `lock:${date}`), store.getJSON(`draft:${req.user.uid}:${date}`)]);
@@ -582,13 +566,13 @@ app.post('/api/payments/incomplete', requireUser, wrap(async (req, res) => {
   if (!p || p.user_uid !== req.user.uid) return fail(res, 400, 'payment_mismatch');
   const date = p.metadata && p.metadata.date;
   const txid = p.transaction && p.transaction.txid;
-  if (txid && isValidDate(date)) {
+  if (txid && isValidTarget(date)) {
     if (!(p.status && p.status.developer_completed)) await pi.completePayment(paymentId, txid);
     const result = await finalizeAdoption({ uid: req.user.uid, username: req.user.username, date, paymentId, txid, amount: p.amount });
     return res.json({ ok: result.ok, resolved: 'completed', date, error: result.error });
   }
   await pi.cancelPayment(paymentId).catch(() => {});
-  if (isValidDate(date)) {
+  if (isValidTarget(date)) {
     const holder = await store.cmd('GET', `lock:${date}`);
     if (holder === req.user.uid) await store.cmd('DEL', `lock:${date}`);
   }
@@ -598,7 +582,7 @@ app.post('/api/payments/incomplete', requireUser, wrap(async (req, res) => {
 // Keeper (or admin) edits the day's message and question.
 app.put('/api/day/:date', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   const day = await store.getJSON(`day:${date}`);
   if (!day) return fail(res, 404, 'not_kept');
   if (day.uid !== req.user.uid && !isAdmin(req.user)) return fail(res, 403, 'not_owner');
@@ -620,14 +604,14 @@ app.put('/api/day/:date', requireUser, wrap(async (req, res) => {
 
 app.post('/api/day/:date/cheer', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
-  if (!isValidDate(date) || !(await store.cmd('GET', `day:${date}`))) return fail(res, 404, 'not_kept');
+  if (!isValidTarget(date) || !(await store.cmd('GET', `day:${date}`))) return fail(res, 404, 'not_kept');
   await store.cmd('SADD', `cheers:${date}`, req.user.uid);
   res.json({ ok: true, cheers: Number(await store.cmd('SCARD', `cheers:${date}`)) });
 }));
 
 app.post('/api/day/:date/vote', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   const day = await store.getJSON(`day:${date}`);
   const i = Number(req.body && req.body.option);
   if (!day || !day.question || !Number.isInteger(i) || i < 0 || i >= day.options.length) return fail(res, 400, 'invalid_vote');
@@ -637,7 +621,7 @@ app.post('/api/day/:date/vote', requireUser, wrap(async (req, res) => {
 
 app.post('/api/day/:date/wish', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   if (!commonFor(date) && !(await store.cmd('GET', `day:${date}`))) return fail(res, 404, 'not_kept');
   const text = cleanText(req.body && req.body.text, LIMITS.wish);
   if (!text) return fail(res, 400, 'empty_wish');
@@ -654,7 +638,7 @@ app.post('/api/day/:date/wish', requireUser, wrap(async (req, res) => {
 
 app.delete('/api/day/:date/wish/:id', requireUser, wrap(async (req, res) => {
   const { date, id } = req.params;
-  if (!isValidDate(date)) return fail(res, 400, 'invalid_date');
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   const day = await store.getJSON(`day:${date}`);
   if (!day && !commonFor(date)) return fail(res, 404, 'not_kept');
   const all = await store.cmd('LRANGE', `wishes:${date}`, '0', '-1');
