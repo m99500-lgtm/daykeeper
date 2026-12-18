@@ -451,3 +451,7 @@ h2 { font-size: 1rem; }
 .pi-who { margin: 0 0 8px; font-size: .82rem; color: rgba(255,255,255,.85); }
 .pi-rule { margin: 8px 0 0; font-size: .7rem; color: rgba(255,255,255,.6); }
 .bd-pi { display: block; width: 100%; margin-top: 8px; padding: 8px 10px; border-radius: 12px; border: 1px dashed #C9BFF5; background: #F5F2FF; color: #3F34C4; font-weight: 700; font-size: .82rem; cursor: pointer; }
+
+.pi-digit { margin: 6px 0 2px; font-size: .95rem; color: rgba(255,255,255,.9); }
+.pi-digit b { display: inline-block; margin-left: 4px; font-family: var(--serif); font-size: 2rem; line-height: 1; color: #FFE7A8; text-shadow: 0 0 12px rgba(244,183,64,.6); vertical-align: -4px; }
+.pi-note { margin: 0 0 6px; font-size: .76rem; color: rgba(255,255,255,.7); }
