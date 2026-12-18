@@ -431,24 +431,23 @@ h2 { font-size: 1rem; }
 .sky-fp b { color: #FFE7A8; }
 .sky-fp-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 8px 2px rgba(255,255,255,.9); }
 
-/* gift a day */
-.gift-line { color: #6B4A00; font-weight: 700; margin: 2px 0 6px; }
-.gift-wrap { display: flex; flex-direction: column; gap: 6px; }
-.gift-field[hidden] { display: none; }
-.gift-box h3 { margin-top: 0; }
-.gift-box .day-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(43, 36, 102, 0.1); }
-.gift-box .day-item:first-child { border-top: 0; }
-.gift-box .day-item > div { flex: 1; min-width: 0; }
-.gift-box .day-item > button { flex: none; width: auto; }
-.gift-box .day-item .d { font-family: var(--serif); font-size: 1.05rem; }
-
-/* header on small phones and large system fonts: keep the full name "Daykeeper" visible */
-@media (max-width: 420px) {
-  .brand { gap: 7px; }
-  .brand img { width: 30px; height: 30px; }
-  .brand h1 { font-size: clamp(.95rem, 4.4vw, 1.12rem); overflow: visible; text-overflow: clip; }
-  .top-actions { gap: 4px; }
-  .lang { max-width: 74px; padding: 5px 2px; font-size: .78rem; }
-  .user-chip { max-width: 78px; padding: 5px 8px; }
-}
-.lang:focus-visible { outline: 2px solid var(--indigo); outline-offset: 0; }
+/* star card mode switch: days / π digits */
+.sky-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 auto 8px; max-width: 260px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); }
+.sky-seg .seg { border: 0; border-radius: 999px; padding: 6px 0; font-size: .8rem; font-weight: 800; color: rgba(255,255,255,.75); background: transparent; cursor: pointer; }
+.sky-seg .seg.on { color: #2B2466; background: linear-gradient(180deg, #FFE7A8, #F4B740); box-shadow: 0 2px 0 #B67F10; }
+/* π panel */
+.pi-panel { color: #fff; text-align: center; }
+.pi-big { margin: 4px 0 0; font-family: var(--serif); font-size: 1.35rem; font-weight: 700; color: #FFE7A8; letter-spacing: .04em; text-shadow: 0 0 12px rgba(244,183,64,.5); }
+.pi-sub { margin: 4px 0 2px; font-size: .8rem; color: rgba(255,255,255,.85); }
+.pi-kept { margin: 0 0 10px; font-size: .74rem; color: rgba(255,255,255,.65); }
+.pi-form { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 6px; }
+.pi-form input { border: 1px solid rgba(255,255,255,.25); border-radius: 10px; padding: 8px 10px; min-height: 38px; background: rgba(255,255,255,.08); color: #fff; min-width: 0; font: inherit; }
+.pi-form input::placeholder { color: rgba(255,255,255,.55); }
+.pi-quick { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+.pi-chip { border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.06); color: #FFE7A8; border-radius: 999px; padding: 4px 10px; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.pi-res { margin-top: 4px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.07); border: 1px solid rgba(244,183,64,.35); }
+.pi-res-pos { margin: 0; font-weight: 800; color: #FFE7A8; }
+.pi-ctx { margin: 6px 0; font-family: ui-monospace, Menlo, monospace; font-size: 1.05rem; letter-spacing: .06em; overflow-wrap: anywhere; }
+.pi-who { margin: 0 0 8px; font-size: .82rem; color: rgba(255,255,255,.85); }
+.pi-rule { margin: 8px 0 0; font-size: .7rem; color: rgba(255,255,255,.6); }
+.bd-pi { display: block; width: 100%; margin-top: 8px; padding: 8px 10px; border-radius: 12px; border: 1px dashed #C9BFF5; background: #F5F2FF; color: #3F34C4; font-weight: 700; font-size: .82rem; cursor: pointer; }
