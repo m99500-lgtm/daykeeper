@@ -272,7 +272,7 @@
         const common = !who && commonOf(date);
         cells.push(el('button', {
           type: 'button',
-          class: 'star' + fpGlow(date) + (who ? ' lit' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : ''),
+          class: 'star' + fpGlow(date) + (who ? ' lit' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : '') + (date === S.skyFound ? ' found' : ''),
           style: who || common ? `--tw:${((d * 7 + m * 13) % 30) / 10}s` : null,
           'aria-label': `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`,
           onclick: () => openDay(date),
@@ -1124,10 +1124,27 @@
     const head = [
       el('h2', { class: 'title', id: 'sheetTitle' }, fmtLong(date)),
       el('p', { class: 'muted', style: 'margin:0' }, fmtWeekday(date)),
+      statusLine(date, info),
     ];
     if (!info.kept && info.common) openSheet([...head, commonView(date, info)]);
     else if (!info.kept) openSheet([...head, footprintList(date), adoptForm(date, info)]);
     else openSheet([...head, keptView(date, info)]);
+  }
+
+  // What this day is right now, said before anything else: kept / everyone's / being paid / open.
+  function statusLine(date, info) {
+    let cls, txt;
+    if (info.kept) { cls = 'st-kept'; txt = '👑 ' + tp(date, 'stKept', { name: info.day ? info.day.username : '' }); }
+    else if (info.common) { cls = 'st-common'; txt = '✧ ' + t('stCommon'); }
+    else if (info.reserved) { cls = 'st-busy'; txt = '⏳ ' + tp(date, 'stBusy'); }
+    else { cls = 'st-free'; txt = '✦ ' + tp(date, 'stFree', { min: fmtPi(S.config.minPrice) }); }
+    const kids = [el('span', { class: 'status ' + cls }, txt)];
+    if (!isPi(date)) kids.push(el('button', { class: 'link-btn sky-find', type: 'button', onclick: () => {
+      S.skyMode = 'day'; S.skyYear = Number(date.slice(0, 4)); S.skyFound = date;
+      closeSheet(); if (S.view !== 'today') show('today');
+      setTimeout(() => { renderSky(); const st = $('#sky'); if (st) st.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
+    } }, '★ ' + t('stOnSky', { y: date.slice(0, 4) })));
+    return el('div', { class: 'status-row' }, ...kids);
   }
 
   // The silver card for an everyone's day.
@@ -1177,7 +1194,8 @@
   function adoptForm(date, info, init) {
     const c = S.config;
     const d0 = init || {};
-    if (info.reserved) return el('div', { class: 'stack' }, el('p', { class: 'card' }, t('reservedNow')));
+    if (info.reserved) return el('div', { class: 'stack' }, el('p', { class: 'card' }, tp(date, 'reservedNow')),
+      el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => openDay(date) }, '↻ ' + t('recheck')));
     const minS = fmtPi(c.minPrice);
     const amount = el('input', { id: 'amt', type: 'number', inputmode: 'decimal', min: c.minPrice, max: c.maxPrice, step: 'any', value: d0.amount ? fmtPi(d0.amount) : minS, required: true, 'aria-describedby': 'amtHelp' });
     const msg = el('textarea', { id: 'msg', maxlength: c.limits.message, placeholder: tp(date, 'messagePh') }, d0.message || '');
@@ -1208,6 +1226,7 @@
       showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true, capsule: Boolean(capsuleBox && capsule.checked) });
     } },
       el('p', { class: 'card', style: 'margin:0' }, '✦ ' + tp(date, 'waiting')),
+      el('p', { class: 'small muted lock-note', style: 'margin:0' }, '🔒 ' + tp(date, 'lockNote')),
       el('div', { class: 'field' },
         el('label', { for: 'amt' }, tp(date, 'amountLabel')),
         el('div', { class: 'amount-row' }, amount, el('span', null, 'Pi')),
@@ -1265,12 +1284,30 @@
         el('h3', null, t('allocForYou', { amount: fmtPi(draft.amount) })),
         allocationList(draft.amount),
         el('p', { class: 'small muted', style: 'margin:6px 0 0' }, t('allocNote'))),
+      prepayCard(date, draft),
       el('p', { class: 'small muted', style: 'margin:0' }, '✓ ' + tp(date, 'rulesCheck')),
       pay,
       el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => openSheet([
         el('h2', { class: 'title', id: 'sheetTitle' }, fmtLong(date)),
         el('p', { class: 'muted', style: 'margin:0' }, fmtWeekday(date)),
         adoptForm(date, info, draft)]) }, '← ' + t('previewEdit')))]);
+  }
+
+  // Before paying: what is shown, how to change or remove it, what the Pi includes.
+  function prepayCard(date, draft) {
+    const shown = [t('ppName', { name: S.user ? '@' + S.user.username : t('previewYou') })];
+    if (draft.message) shown.push(t('ppMsg'));
+    if (draft.question) shown.push(t('ppPoll'));
+    shown.push(t('ppNo'), t('ppAmount', { amount: fmtPi(draft.amount) }));
+    const row = (icon, title, body) => el('li', null, el('span', { class: 'pp-icon', 'aria-hidden': 'true' }, icon),
+      el('div', null, el('b', null, title), el('p', null, body)));
+    return el('div', { class: 'card prepay' },
+      el('h3', null, t('ppTitle')),
+      el('ul', null,
+        row('👁', t('ppShownT'), t('ppShown', { list: shown.join(', ') }) + (draft.capsule ? ' ' + t('ppCapsule', { date: fmtLong(date) }) : '')),
+        row('✏️', t('ppEditT'), t('ppEdit')),
+        row('🎁', t('ppInclT'), tp(date, 'ppIncl')),
+        row('🔒', t('ppOnceT'), tp(date, 'ppOnce'))));
   }
 
   // Reserve → Pi payment → server approve → server complete.
@@ -1520,6 +1557,7 @@
       const v = $('#jumpDate').value;
       if (!v) return;
       S.calYear = Number(v.slice(0, 4)); S.calMonth = Number(v.slice(5, 7)) - 1;
+      S.skyYear = S.calYear; S.skyFound = v;
       renderCalendar();
       openDay(v);
     });
