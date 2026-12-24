@@ -455,3 +455,24 @@ h2 { font-size: 1rem; }
 .pi-digit { margin: 6px 0 2px; font-size: .95rem; color: rgba(255,255,255,.9); }
 .pi-digit b { display: inline-block; margin-left: 4px; font-family: var(--serif); font-size: 2rem; line-height: 1; color: #FFE7A8; text-shadow: 0 0 12px rgba(244,183,64,.6); vertical-align: -4px; }
 .pi-note { margin: 0 0 6px; font-size: .76rem; color: rgba(255,255,255,.7); }
+
+/* status line under a day's title */
+.status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.status { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: .78rem; font-weight: 800; }
+.st-free { background: #FFF4D6; color: #8A5A00; border: 1px solid #F4D58A; }
+.st-kept { background: #ECE8FF; color: #3F34C4; border: 1px solid #C9BFF5; }
+.st-common { background: #EEF1F5; color: #4B5563; border: 1px solid #CBD2DC; }
+.st-busy { background: #FFECEC; color: #A23B3B; border: 1px solid #F3C2C2; }
+.sky-find { font-size: .78rem; }
+.lock-note { line-height: 1.45; }
+/* before-you-pay card */
+.prepay ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 10px; }
+.prepay li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: start; }
+.prepay .pp-icon { font-size: 1.05rem; line-height: 1.3; }
+.prepay b { display: block; font-size: .86rem; }
+.prepay p { margin: 2px 0 0; font-size: .8rem; color: var(--muted, #6B6880); line-height: 1.45; }
+/* star found by date search */
+.star.found { outline: 2px solid #FFE7A8; outline-offset: 2px; animation: found-pulse 1.4s ease-in-out 4; border-radius: 50%; }
+@keyframes found-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(255,231,168,.0); } 50% { box-shadow: 0 0 0 6px rgba(255,231,168,.45); } }
+@media (prefers-reduced-motion: reduce) { .star.found { animation: none; } }
+.sky-find { color: #3F34C4 !important; }
