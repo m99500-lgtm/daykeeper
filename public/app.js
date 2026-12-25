@@ -1392,6 +1392,7 @@
       el('p', { class: 'muted small', style: 'margin:0 0 8px' }, tp(date, 'joinSub', { name: info.day.username })),
       joins.length ? el('ul', { class: 'join-list' }, ...joins.map(item)) : el('p', { class: 'muted small' }, tp(date, 'joinEmpty')),
       v.joined ? el('p', { class: 'small join-done' }, '✓ ' + tp(date, 'joinDone')) : null,
+      v.isOwner ? el('p', { class: 'small join-owner' }, '👑 ' + tp(date, 'joinOwner')) : null,
       full ? el('p', { class: 'small muted' }, t('joinFull')) : null,
       canJoin ? el('button', { class: 'btn btn-gold btn-block', type: 'button', onclick: async () => {
         if (!(await ensureLogin())) return;
