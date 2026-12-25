@@ -236,6 +236,7 @@
     return el('div', { class: 'keeper-card' },
       el('div', { class: 'muted small' }, t('keeper')),
       el('div', { class: 'keeper-name' }, '@' + d.username, markEl(info.keeperMarks)),
+      orgLine(d.org),
       d.locked
         ? el('p', { class: 'keeper-msg capsule-msg' }, '🔒 ' + t('capsuleLocked', { date: fmtLong(d.date) }))
         : d.message ? el('p', { class: 'keeper-msg' }, `“${d.message}”`) : null,
@@ -318,8 +319,36 @@
     return new Intl.DateTimeFormat(S.lang, { month: 'long', day: 'numeric', timeZone: 'UTC' }).format(toDate(date));
   }
 
+  // "Pi ecosystem days": days kept for apps, communities and shops.
+  async function renderEco() {
+    const box = $('#eco'); if (!box) return;
+    let r;
+    try { r = S.orgs || (S.orgs = await api('/api/orgs')); } catch { box.hidden = true; return; }
+    const today = localToday();
+    const dates = r.list.filter((x) => !isPi(x.date));
+    const next = dates.filter((x) => x.date >= today).concat(dates.filter((x) => x.date < today).reverse(), r.list.filter((x) => isPi(x.date)));
+    const row = (x) => el('li', null, el('button', { type: 'button', class: 'eco-row', onclick: () => openDay(x.date) },
+      el('span', { class: 'eco-ic', 'aria-hidden': 'true' }, ORG_ICON[x.org.type] || '🌐'),
+      el('span', { class: 'eco-txt' }, el('b', null, x.org.name, x.org.verified ? el('span', { class: 'org-ok' }, ' ✓') : null), el('small', null, fmtLong(x.date) + ' · @' + x.username)),
+      el('span', { class: 'eco-go', 'aria-hidden': 'true' }, '›')));
+    box.hidden = false;
+    box.replaceChildren(...[
+      el('h2', null, '🌐 ' + t('ecoTitle')),
+      el('p', { class: 'muted small' }, t('ecoSub')),
+      el('div', { class: 'eco-count' },
+        el('span', null, el('b', null, fmtNum(r.count)), ' ' + t('ecoDays')),
+        el('span', null, el('b', null, fmtNum(r.verified)), ' ' + t('ecoVerified'))),
+      next.length ? el('ul', { class: 'eco-list' }, ...next.slice(0, 5).map(row)) : el('p', { class: 'muted small' }, t('ecoEmpty')),
+      next.length > 5 ? el('button', { class: 'link-btn', type: 'button', onclick: () => openSheet([
+        el('h2', { class: 'title', id: 'sheetTitle' }, '🌐 ' + t('ecoTitle')),
+        el('p', { class: 'muted', style: 'margin:0' }, t('ecoSub')),
+        el('ul', { class: 'eco-list' }, ...next.map(row))]) }, t('ecoAll', { n: next.length })) : null,
+      el('button', { class: 'btn btn-gold btn-block', type: 'button', style: 'margin-top:10px', onclick: () => show('calendar') }, '✦ ' + t('ecoCta'))].filter(Boolean));
+  }
+
   async function renderToday() {
     renderSky();
+    renderEco();
     renderReminder();
     renderEvent();
     renderBirthday();
@@ -1208,6 +1237,7 @@
     const capsuleBox = isFutureDate(date) ? el('label', { class: 'check capsule-box', for: 'capsule' }, capsule,
       el('span', null, el('b', null, '💌 ' + t('capsuleLabel')), el('br'), el('small', { class: 'muted' }, t('capsuleHelp', { date: fmtLong(date) })))) : null;
     const submit = el('button', { class: 'btn btn-primary btn-block', type: 'submit', disabled: true }, '👁 ' + tp(date, 'previewBtn'));
+    const orgF = orgFields(d0.org, 'a');
     const sync = () => {
       const v = Number(amount.value);
       const okAmt = Number.isFinite(v) && v >= c.minPrice && v <= c.maxPrice;
@@ -1223,7 +1253,10 @@
       const question = q.value.trim();
       const options = question ? opts.map((o) => o.value.trim()).filter(Boolean) : [];
       if (question && options.length < 2) { toast(errText('need_two_options')); return; }
-      showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true, capsule: Boolean(capsuleBox && capsule.checked) });
+      const org = orgF.value();
+      if (org && !org.name) { toast(errText('org_name')); orgF.name.focus(); return; }
+      if (org && org.url && !/^https:\/\/([a-z0-9-]+\.)*(pinet|minepi)\.com(\/|$)/i.test(org.url)) { toast(errText('org_url')); return; }
+      showPreview(date, info, { amount: Number(amount.value), message: msg.value.trim(), question, options, agreed: true, capsule: Boolean(capsuleBox && capsule.checked), org });
     } },
       el('p', { class: 'card', style: 'margin:0' }, '✦ ' + tp(date, 'waiting')),
       el('p', { class: 'small muted lock-note', style: 'margin:0' }, '🔒 ' + tp(date, 'lockNote')),
@@ -1234,6 +1267,7 @@
         el('small', { id: 'amtHelp', class: 'muted' }, t('amountHelp', { min: minS }))),
       el('div', { class: 'field' }, el('label', { for: 'msg' }, tp(date, 'messageLabel')), msg, msgCount),
       capsuleBox,
+      orgF.node,
       el('details', { class: 'q', open: Boolean(d0.question) }, el('summary', null, t('addQuestion')),
         el('div', { class: 'field' }, el('label', { for: 'q' }, t('questionLabel')), q),
         el('div', { class: 'opts' }, ...opts)),
@@ -1241,6 +1275,35 @@
       submit);
     setTimeout(sync, 0);
     return form;
+  }
+
+  // ---------- ecosystem days (app / community / shop) ----------
+  const ORG_ICON = { app: '🧩', community: '🤝', shop: '🏪' };
+  function orgFields(o0, idp) {
+    const o = o0 || {};
+    const on = el('input', { id: idp + 'org', type: 'checkbox', checked: Boolean(o.type) });
+    const type = el('select', { id: idp + 'otype', 'aria-label': t('orgType') }, ...['app', 'community', 'shop'].map((k) =>
+      el('option', { value: k, selected: o.type === k }, ORG_ICON[k] + ' ' + t('org_' + k))));
+    const name = el('input', { id: idp + 'oname', type: 'text', maxlength: 40, placeholder: t('orgNamePh'), value: o.name || '' });
+    const url = el('input', { id: idp + 'ourl', type: 'url', inputmode: 'url', placeholder: 'https://yourapp.pinet.com', value: o.url || '' });
+    const box = el('div', { class: 'org-box', hidden: !on.checked },
+      el('div', { class: 'field' }, el('label', { for: idp + 'otype' }, t('orgType')), type),
+      el('div', { class: 'field' }, el('label', { for: idp + 'oname' }, t('orgName')), name),
+      el('div', { class: 'field' }, el('label', { for: idp + 'ourl' }, t('orgUrl')), url, el('small', { class: 'muted' }, t('orgUrlHelp'))));
+    on.addEventListener('change', () => { box.hidden = !on.checked; });
+    const node = el('div', { class: 'org-wrap' },
+      el('label', { class: 'check', for: idp + 'org' }, on, el('span', null, el('b', null, '🌐 ' + t('orgToggle')), el('br'), el('small', { class: 'muted' }, t('orgToggleHelp')))),
+      box);
+    return { node, value: () => (on.checked ? { type: type.value, name: name.value.trim(), url: url.value.trim() } : null), on, name };
+  }
+  function orgLine(org, opts) {
+    if (!org) return null;
+    const o = opts || {};
+    return el('div', { class: 'org-line' },
+      el('span', { class: 'org-tag' }, `${ORG_ICON[org.type] || '🌐'} ${t('orgDayOf_' + org.type)}`),
+      el('b', null, org.name),
+      org.verified ? el('span', { class: 'org-ok', title: t('orgVerified') }, '✓ ' + t('orgVerified')) : el('span', { class: 'org-wait' }, t('orgUnverified')),
+      org.url && org.verified && !o.noLink ? el('a', { class: 'org-link', href: org.url, target: '_blank', rel: 'noopener noreferrer' }, t('orgOpen') + ' ↗') : null);
   }
 
   // Where the Pi goes, in plain numbers for a given amount.
@@ -1260,7 +1323,7 @@
     let nextNo = '?';
     try { const s = await api('/api/stats'); nextNo = s.daysKept + 1; } catch { /* keep ? */ }
     const name = S.user ? S.user.username : t('previewYou');
-    const fake = { date, username: name, amount: draft.amount, message: draft.message, serial: nextNo, capsule: draft.capsule, sealed: draft.capsule };
+    const fake = { date, username: name, amount: draft.amount, message: draft.message, serial: nextNo, capsule: draft.capsule, sealed: draft.capsule, org: draft.org ? { ...draft.org, verified: false } : null };
     const cert = await drawCertificate({ ...fake, streak: 1, badge: null, txid: '' }, true);
     const pay = el('button', { class: 'btn btn-primary btn-block', type: 'button' }, tp(date, 'keepFor', { amount: fmtPi(draft.amount) }));
     pay.addEventListener('click', async () => {
@@ -1298,6 +1361,7 @@
     const shown = [t('ppName', { name: S.user ? '@' + S.user.username : t('previewYou') })];
     if (draft.message) shown.push(t('ppMsg'));
     if (draft.question) shown.push(t('ppPoll'));
+    if (draft.org) shown.push(t('ppOrg', { name: draft.org.name }));
     shown.push(t('ppNo'), t('ppAmount', { amount: fmtPi(draft.amount) }));
     const row = (icon, title, body) => el('li', null, el('span', { class: 'pp-icon', 'aria-hidden': 'true' }, icon),
       el('div', null, el('b', null, title), el('p', null, body)));
@@ -1322,7 +1386,7 @@
         await api('/api/payments/complete', { method: 'POST', body: { paymentId, txid } });
         toast(t('keptSuccess', { date: fmtLong(date) }));
         await loadMyDates();
-        S.yearCache = {};
+        S.yearCache = {}; S.orgs = null;
         await openDay(date);
         if (S.view !== 'mine') show(S.view);
       } catch (e) { toast(errText(e.code)); }
@@ -1364,6 +1428,9 @@
       try { await api(`/api/day/${date}/cheer`, { method: 'POST' }); openDay(date); } catch (e) { toast(errText(e.code)); }
     } }, '🎉 ' + (v.cheered ? t('cheered') : t('cheer')));
     parts.push(cheerBtn);
+    if (v.isAdmin && d.org) parts.push(el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: async () => {
+      try { await api(`/api/day/${date}/verify`, { method: 'POST', body: { verified: !d.org.verified } }); S.orgs = null; openDay(date); } catch (e) { toast(errText(e.code)); }
+    } }, d.org.verified ? '↩ ' + t('orgUnverify') : '✓ ' + t('orgVerify')));
 
     // keeper's question
     if (d.question) {
@@ -1402,6 +1469,7 @@
     const q = el('input', { id: 'eq', type: 'text', maxlength: c.limits.question, value: d.question || '' });
     const opts = [0, 1, 2, 3].map((i) => el('input', { type: 'text', maxlength: c.limits.option, value: (d.options || [])[i] || '', 'aria-label': t('optionLabel', { n: i + 1 }), placeholder: t('optionLabel', { n: i + 1 }) }));
     const cap = el('input', { id: 'ecap', type: 'checkbox', checked: Boolean(d.capsule) });
+    const orgE = orgFields(d.org, 'e');
     const capBox = isFutureDate(date) ? el('label', { class: 'check capsule-box', for: 'ecap' }, cap,
       el('span', null, el('b', null, '💌 ' + t('capsuleLabel')), el('br'), el('small', { class: 'muted' }, t('capsuleHelp', { date: fmtLong(date) })))) : null;
     openSheet([
@@ -1412,13 +1480,17 @@
         try {
           const body = { message: msg.value, question, options: question ? opts.map((o) => o.value.trim()).filter(Boolean) : [] };
           if (capBox) body.capsule = cap.checked;
+          body.org = orgE.value();
+          if (body.org && !body.org.name) { toast(errText('org_name')); return; }
           await api('/api/day/' + date, { method: 'PUT', body });
+          S.orgs = null;
           S.yearCache = {};
           openDay(date);
         } catch (er) { toast(errText(er.code)); }
       } },
         el('div', { class: 'field' }, el('label', { for: 'emsg' }, t('messageLabel')), msg),
         capBox,
+        orgE.node,
         el('div', { class: 'field' }, el('label', { for: 'eq' }, t('questionLabel')), q),
         el('div', { class: 'opts', style: 'display:grid;grid-template-columns:1fr 1fr;gap:6px' }, ...opts),
         el('div', { class: 'row' },
