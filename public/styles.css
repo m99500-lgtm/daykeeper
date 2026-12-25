@@ -494,3 +494,16 @@ h2 { font-size: 1rem; }
 .eco-txt b { display: block; font-size: .9rem; }
 .eco-txt small { color: #777; font-size: .74rem; }
 .eco-go { color: #aaa; }
+
+/* together on a kept day */
+.join-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.join-item { padding: 10px 12px; border-radius: 12px; background: #fff; border: 1px solid #E5E1F5; }
+.join-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.join-msg { margin: 4px 0 0; font-size: .86rem; color: #444; }
+.join-acts { display: flex; gap: 10px; justify-content: flex-end; }
+.join-acts:empty { display: none; }
+.join-done { color: #138A5E; font-weight: 700; }
+.join-chip { background: #E3F6EF; color: #146B52; }
+.join-preview { border-style: dashed; }
+#stats.stats { grid-template-columns: 1fr 1fr 1fr; }
+#stats .stat-note { grid-column: 1 / -1; }
