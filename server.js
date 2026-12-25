@@ -161,6 +161,49 @@ async function syncOrgIndex(date, org) {
   await store.cmd(org ? 'SADD' : 'SREM', 'orgdays', date);
 }
 
+// ---------- joining a kept day ("together") ----------
+// The keeper is always the first person who paid. After that, apps, communities, shops and
+// any Pioneer can join the same day, each paying once. Joining never changes the keeper.
+const JOIN_MAX = Number(process.env.JOIN_MAX || 100);
+const JOIN_MSG_MAX = 80;
+function publicJoin(j, viewer) {
+  const { uid, paymentId, ...rest } = j;
+  if (rest.org && !rest.org.verified && !(viewer && (viewer.uid === uid || isAdmin(viewer)))) rest.org = { ...rest.org, url: '' };
+  rest.mine = Boolean(viewer && viewer.uid === uid);
+  return rest;
+}
+async function readJoins(date) {
+  const raw = (await store.cmd('LRANGE', `joins:${date}`, '0', String(JOIN_MAX + 10))) || [];
+  return raw.map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter(Boolean).reverse(); // oldest first
+}
+async function finalizeJoin({ uid, username, date, paymentId, txid, amount }) {
+  const joins = await readJoins(date);
+  const same = joins.find((j) => j.paymentId === paymentId);
+  if (same) return { ok: true, join: same };
+  const day = await store.getJSON(`day:${date}`);
+  const draft = (await store.getJSON(`jdraft:${uid}:${date}`)) || {};
+  if (!day || day.uid === uid || joins.some((j) => j.uid === uid) || joins.length >= JOIN_MAX) {
+    await store.setJSON(`refund:${paymentId}`, { uid, username, date, paymentId, txid, amount, kind: 'join', at: Date.now() });
+    await store.cmd('SADD', 'refunds', paymentId);
+    return { ok: false, error: 'join_refund_pending' };
+  }
+  const join = {
+    id: paymentId.slice(-10), uid, username, amount: roundPi(amount),
+    message: draft.message || '', org: draft.org || null, txid: txid || '', paymentId, at: Date.now(),
+  };
+  await store.pipeline([
+    ['LPUSH', `joins:${date}`, JSON.stringify(join)],
+    ['SADD', `joiners:${date}`, uid],
+    ['SADD', `user:${uid}:joined`, date],
+    join.org ? ['SADD', 'orgjoindays', date] : ['GET', '__none__'],
+    ['INCRBY', 'total:pi', String(Math.round(join.amount * PI_UNIT))],
+    ['INCR', 'counter:joins'],
+    ['DEL', `jdraft:${uid}:${date}`],
+    ['SET', `payment:${paymentId}`, JSON.stringify({ uid, date, amount, status: 'completed', txid, kind: 'join' })],
+  ]);
+  return { ok: true, join };
+}
+
 // ---------- finalize a paid adoption ----------
 async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }) {
   const existing = await store.getJSON(`day:${date}`);
@@ -282,7 +325,13 @@ app.get('/api/orgs', wrap(async (req, res) => {
     if (!d.org) return;
     list.push({ date: d.date, username: d.username, org: { ...d.org, url: d.org.verified ? d.org.url : '' }, serial: d.serial });
   });
-  list.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const jdays = (await store.cmd('SMEMBERS', 'orgjoindays')) || [];
+  for (const date of jdays) {
+    (await readJoins(date)).forEach((j) => {
+      if (j.org) list.push({ date, username: j.username, joined: true, org: { ...j.org, url: j.org.verified ? j.org.url : '' } });
+    });
+  }
+  list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.joined ? 1 : 0) - (b.joined ? 1 : 0)));
   res.json({ ok: true, count: list.length, verified: list.filter((x) => x.org.verified).length, list });
 }));
 
@@ -299,10 +348,10 @@ app.post('/api/day/:date/verify', requireUser, wrap(async (req, res) => {
 }));
 
 app.get('/api/stats', wrap(async (req, res) => {
-  const [serial, keepers] = await store.pipeline([['GET', 'counter:serial'], ['SCARD', 'keepers']]);
+  const [serial, keepers, joins] = await store.pipeline([['GET', 'counter:serial'], ['SCARD', 'keepers'], ['GET', 'counter:joins']]);
   const kc = await keeperCounts();
   const operatorDays = Object.entries(kc).filter(([name]) => ADMINS.includes(name.toLowerCase())).reduce((a, [, n]) => a + n, 0);
-  res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0), operatorDays });
+  res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0), joins: Number(joins || 0), operatorDays });
 }));
 
 // A calendar file for one day: all-day, repeats every year, reminders 3 days before and on the day (9:00).
@@ -515,6 +564,9 @@ app.get('/api/day/:date', wrap(async (req, res) => {
     badge: badgeFor(streak),
     keeperDaysTotal: keptDates.length,
   });
+  const joins = await readJoins(date);
+  out.joins = joins.map((j) => ({ ...publicJoin(j, viewer), keeper: kc[j.username] || 0 }));
+  out.joinMax = JOIN_MAX;
   if (viewer) {
     const [cheered, myVote, wished] = await store.pipeline([
       ['SISMEMBER', `cheers:${date}`, viewer.uid],
@@ -527,9 +579,20 @@ app.get('/api/day/:date', wrap(async (req, res) => {
       cheered: Boolean(Number(cheered)),
       myVote: myVote === null ? null : Number(myVote),
       wished: Boolean(Number(wished)),
+      joined: joins.some((j) => j.uid === viewer.uid),
     };
   }
   res.json(out);
+}));
+
+app.get('/api/my-joins', requireUser, wrap(async (req, res) => {
+  const dates = ((await store.cmd('SMEMBERS', `user:${req.user.uid}:joined`)) || []).sort();
+  const out = [];
+  for (const date of dates) {
+    const j = (await readJoins(date)).find((x) => x.uid === req.user.uid);
+    if (j) out.push({ date, amount: j.amount, message: j.message, org: j.org });
+  }
+  res.json({ ok: true, joins: out });
 }));
 
 app.get('/api/my-days', requireUser, wrap(async (req, res) => {
@@ -575,6 +638,54 @@ app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
   res.json({ ok: true, amount, memo, metadata: { app: 'daykeeper', date } });
 }));
 
+// Join a kept day: the keeper stays the first payer; joiners are listed under them.
+app.post('/api/join/reserve', requireUser, wrap(async (req, res) => {
+  const { date } = req.body || {};
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
+  const amount = validAmount(req.body.amount);
+  if (amount === null) return fail(res, 400, 'invalid_amount', { minPrice: MIN_PRICE, maxPrice: MAX_PRICE });
+  const day = await store.getJSON(`day:${date}`);
+  if (!day) return fail(res, 409, 'not_kept');
+  if (day.uid === req.user.uid) return fail(res, 409, 'own_day');
+  if (Number(await store.cmd('SISMEMBER', `joiners:${date}`, req.user.uid))) return fail(res, 409, 'already_joined');
+  if ((Number(await store.cmd('SCARD', `joiners:${date}`)) || 0) >= JOIN_MAX) return fail(res, 409, 'join_full');
+  const og = cleanOrg(req.body.org);
+  if (og.error) return fail(res, 400, og.error);
+  await store.setJSON(`jdraft:${req.user.uid}:${date}`, { amount, message: cleanText(req.body.message, JOIN_MSG_MAX), org: og.org }, 'EX', '3600');
+  const memo = isPiId(date) ? `Daykeeper: join pi digit #${piNum(date)}` : `Daykeeper: join ${date}`;
+  res.json({ ok: true, amount, memo, metadata: { app: 'daykeeper', date, kind: 'join' } });
+}));
+
+// A joiner can change or clear their own words and ecosystem name (free).
+app.put('/api/day/:date/join', requireUser, wrap(async (req, res) => {
+  const { date } = req.params;
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
+  const raw = (await store.cmd('LRANGE', `joins:${date}`, '0', String(JOIN_MAX + 10))) || [];
+  const idx = raw.findIndex((x) => { try { return JSON.parse(x).uid === req.user.uid; } catch { return false; } });
+  if (idx < 0) return fail(res, 404, 'not_joined');
+  const j = JSON.parse(raw[idx]);
+  const og = cleanOrg(req.body && req.body.org);
+  if (og.error) return fail(res, 400, og.error);
+  j.org = og.org && j.org && sameOrg(og.org, j.org) ? { ...og.org, verified: Boolean(j.org.verified) } : og.org;
+  j.message = cleanText(req.body && req.body.message, JOIN_MSG_MAX);
+  await store.cmd('LSET', `joins:${date}`, String(idx), JSON.stringify(j));
+  res.json({ ok: true, join: publicJoin(j, req.user) });
+}));
+
+app.post('/api/day/:date/join/:id/verify', requireUser, wrap(async (req, res) => {
+  if (!isAdmin(req.user)) return fail(res, 403, 'not_admin');
+  const { date, id } = req.params;
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
+  const raw = (await store.cmd('LRANGE', `joins:${date}`, '0', String(JOIN_MAX + 10))) || [];
+  const idx = raw.findIndex((x) => { try { return JSON.parse(x).id === id; } catch { return false; } });
+  if (idx < 0) return fail(res, 404, 'not_joined');
+  const j = JSON.parse(raw[idx]);
+  if (!j.org) return fail(res, 404, 'not_joined');
+  j.org.verified = !(req.body && req.body.verified === false);
+  await store.cmd('LSET', `joins:${date}`, String(idx), JSON.stringify(j));
+  res.json({ ok: true, org: j.org });
+}));
+
 app.post('/api/adopt/release', requireUser, wrap(async (req, res) => {
   const { date } = req.body || {};
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
@@ -592,6 +703,19 @@ app.post('/api/payments/approve', requireUser, wrap(async (req, res) => {
   const date = p.metadata && p.metadata.date;
   if (p.user_uid !== req.user.uid || !p.metadata || p.metadata.app !== 'daykeeper' || !isValidTarget(date)) {
     return fail(res, 400, 'payment_mismatch');
+  }
+  if (p.metadata.kind === 'join') {
+    const [jd, day, joined] = await Promise.all([
+      store.getJSON(`jdraft:${req.user.uid}:${date}`), store.getJSON(`day:${date}`), store.cmd('SISMEMBER', `joiners:${date}`, req.user.uid)]);
+    if (!jd || !day) return fail(res, 409, 'reservation_expired');
+    if (Number(joined)) return fail(res, 409, 'already_joined');
+    const count = Number(await store.cmd('SCARD', `joiners:${date}`)) || 0;
+    if (count >= JOIN_MAX) return fail(res, 409, 'join_full');
+    const jp = roundPi(p.amount);
+    if (validAmount(jp) === null || Math.abs(jp - jd.amount) > 1e-7) return fail(res, 400, 'amount_mismatch');
+    await pi.approvePayment(paymentId);
+    await store.cmd('SET', `payment:${paymentId}`, JSON.stringify({ uid: req.user.uid, date, amount: jp, status: 'approved', kind: 'join' }));
+    return res.json({ ok: true });
   }
   const [holder, draft] = await Promise.all([store.cmd('GET', `lock:${date}`), store.getJSON(`draft:${req.user.uid}:${date}`)]);
   if (holder !== req.user.uid || !draft) return fail(res, 409, 'reservation_expired');
@@ -613,6 +737,11 @@ app.post('/api/payments/complete', requireUser, wrap(async (req, res) => {
   const rec = await store.getJSON(`payment:${paymentId}`);
   if (!rec || rec.uid !== req.user.uid) return fail(res, 404, 'payment_not_found');
   if (rec.status !== 'completed') await pi.completePayment(paymentId, txid);
+  if (rec.kind === 'join') {
+    const jr = await finalizeJoin({ uid: req.user.uid, username: req.user.username, date: rec.date, paymentId, txid, amount: rec.amount });
+    if (!jr.ok) return fail(res, 409, jr.error);
+    return res.json({ ok: true, join: publicJoin(jr.join, req.user) });
+  }
   const result = await finalizeAdoption({ uid: req.user.uid, username: req.user.username, date: rec.date, paymentId, txid, amount: rec.amount });
   if (!result.ok) return fail(res, 409, result.error);
   res.json({ ok: true, day: publicDay(result.day, req.user) });
@@ -628,6 +757,10 @@ app.post('/api/payments/incomplete', requireUser, wrap(async (req, res) => {
   const txid = p.transaction && p.transaction.txid;
   if (txid && isValidTarget(date)) {
     if (!(p.status && p.status.developer_completed)) await pi.completePayment(paymentId, txid);
+    if (p.metadata && p.metadata.kind === 'join') {
+      const jr = await finalizeJoin({ uid: req.user.uid, username: req.user.username, date, paymentId, txid, amount: p.amount });
+      return res.json({ ok: jr.ok, resolved: 'completed', date, error: jr.error });
+    }
     const result = await finalizeAdoption({ uid: req.user.uid, username: req.user.username, date, paymentId, txid, amount: p.amount });
     return res.json({ ok: result.ok, resolved: 'completed', date, error: result.error });
   }
