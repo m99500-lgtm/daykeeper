@@ -476,3 +476,21 @@ h2 { font-size: 1rem; }
 @keyframes found-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(255,231,168,.0); } 50% { box-shadow: 0 0 0 6px rgba(255,231,168,.45); } }
 @media (prefers-reduced-motion: reduce) { .star.found { animation: none; } }
 .sky-find { color: #3F34C4 !important; }
+
+/* ecosystem days */
+.org-wrap .org-box { margin-top: 8px; padding: 10px; border-radius: 12px; background: #F3FBF8; border: 1px solid #BFE6D8; display: grid; gap: 8px; }
+.org-wrap select, .org-wrap input[type=text], .org-wrap input[type=url] { width: 100%; }
+.org-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 2px; font-size: .86rem; }
+.org-tag { padding: 2px 8px; border-radius: 999px; background: #E3F6EF; color: #146B52; font-weight: 800; font-size: .74rem; }
+.org-ok { color: #138A5E; font-weight: 800; font-size: .74rem; }
+.org-wait { color: #8A8799; font-size: .72rem; }
+.org-link { color: #3F34C4; font-weight: 700; font-size: .8rem; }
+.eco h2 { margin: 0 0 2px; }
+.eco-count { display: flex; gap: 14px; margin: 8px 0; font-size: .82rem; color: #555; }
+.eco-count b { font-size: 1.2rem; color: #146B52; }
+.eco-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.eco-row { width: 100%; display: grid; grid-template-columns: 28px 1fr 12px; align-items: center; gap: 8px; text-align: left; padding: 8px 10px; border-radius: 12px; border: 1px solid #E5E1F5; background: #fff; cursor: pointer; font: inherit; }
+.eco-ic { font-size: 1.2rem; }
+.eco-txt b { display: block; font-size: .9rem; }
+.eco-txt small { color: #777; font-size: .74rem; }
+.eco-go { color: #aaa; }
