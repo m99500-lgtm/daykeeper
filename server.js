@@ -120,6 +120,7 @@ function publicDay(day, viewer) {
   if (!day) return null;
   // uid and paymentId stay private; txid is public so anyone can check it on the Pi blockchain.
   const { uid, paymentId, ...rest } = day;
+  if (rest.org && !rest.org.verified && !(viewer && (viewer.uid === uid || isAdmin(viewer)))) rest.org = { ...rest.org, url: '' };
   if (rest.capsule) {
     rest.opensAt = opensAt(day.date);
     const sealed = isFuture(day.date);
@@ -131,6 +132,33 @@ function publicDay(day, viewer) {
     }
   }
   return rest;
+}
+
+// ---------- ecosystem days: a day kept for a Pi app, a community or a shop ----------
+const ORG_TYPES = ['app', 'community', 'shop'];
+const ORG_NAME_MAX = 40;
+// Only Pi-hosted addresses, so a link on a day can't point to a look-alike site.
+function cleanOrgUrl(u) {
+  if (typeof u !== 'string' || !u.trim()) return '';
+  let x;
+  try { x = new URL(u.trim()); } catch { return null; }
+  if (x.protocol !== 'https:') return null;
+  const h = x.hostname.toLowerCase();
+  const ok = h === 'pinet.com' || h.endsWith('.pinet.com') || h === 'minepi.com' || h.endsWith('.minepi.com');
+  return ok ? x.origin + (x.pathname === '/' ? '' : x.pathname) : null;
+}
+// Returns { org } (org may be null) or { error }.
+function cleanOrg(o) {
+  if (!o || typeof o !== 'object' || !ORG_TYPES.includes(o.type)) return { org: null };
+  const name = cleanText(o.name, ORG_NAME_MAX);
+  if (!name) return { error: 'org_name' };
+  const url = cleanOrgUrl(o.url);
+  if (url === null) return { error: 'org_url' };
+  return { org: { type: o.type, name, url, verified: false } };
+}
+const sameOrg = (a, b) => Boolean(a && b && a.type === b.type && a.name === b.name && a.url === b.url);
+async function syncOrgIndex(date, org) {
+  await store.cmd(org ? 'SADD' : 'SREM', 'orgdays', date);
 }
 
 // ---------- finalize a paid adoption ----------
@@ -154,6 +182,7 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     question: draft.question || '',
     options: draft.question ? draft.options || [] : [],
     capsule: Boolean(draft.capsule),
+    org: draft.org || null,
     serial,
     txid: txid || '',
     paymentId,
@@ -166,6 +195,7 @@ async function finalizeAdoption({ uid, username, date, paymentId, txid, amount }
     day.capsule && !isPiId(date) ? ['SADD', `capsules:${date.slice(0, 4)}`, date] : ['GET', '__none__'],
     ['SADD', `user:${uid}:days`, date],
     ['SADD', 'keepers', uid],
+    day.org ? ['SADD', 'orgdays', date] : ['GET', '__none__'],
     ['INCRBY', 'total:pi', String(Math.round(roundPi(amount) * PI_UNIT))],
     ['DEL', `lock:${date}`, `draft:${uid}:${date}`],
     ['SET', `payment:${paymentId}`, JSON.stringify({ uid, date, amount, status: 'completed', txid })],
@@ -239,6 +269,33 @@ app.delete('/api/admin/spend/:id', requireUser, wrap(async (req, res) => {
   if (!raw) return fail(res, 404, 'not_found');
   await store.cmd('LREM', 'spend:log', '0', raw);
   res.json({ ok: true });
+}));
+
+// Ecosystem days: every day kept for an app, a community or a shop.
+app.get('/api/orgs', wrap(async (req, res) => {
+  const ids = (await store.cmd('SMEMBERS', 'orgdays')) || [];
+  const days = ids.length ? await store.cmd('MGET', ...ids.map((d) => `day:${d}`)) : [];
+  const list = [];
+  days.forEach((raw) => {
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    if (!d.org) return;
+    list.push({ date: d.date, username: d.username, org: { ...d.org, url: d.org.verified ? d.org.url : '' }, serial: d.serial });
+  });
+  list.sort((a, b) => (a.date < b.date ? -1 : 1));
+  res.json({ ok: true, count: list.length, verified: list.filter((x) => x.org.verified).length, list });
+}));
+
+// Admin: mark an ecosystem day as checked (its link is then shown).
+app.post('/api/day/:date/verify', requireUser, wrap(async (req, res) => {
+  if (!isAdmin(req.user)) return fail(res, 403, 'not_admin');
+  const { date } = req.params;
+  if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
+  const day = await store.getJSON(`day:${date}`);
+  if (!day || !day.org) return fail(res, 404, 'not_kept');
+  day.org.verified = !(req.body && req.body.verified === false);
+  await store.setJSON(`day:${date}`, day);
+  res.json({ ok: true, org: day.org });
 }));
 
 app.get('/api/stats', wrap(async (req, res) => {
@@ -510,6 +567,9 @@ app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
     options: question ? options : [],
     capsule: Boolean(req.body.capsule) && isFuture(date),
   };
+  const og = cleanOrg(req.body.org);
+  if (og.error) return fail(res, 400, og.error);
+  draft.org = og.org;
   await store.setJSON(`draft:${req.user.uid}:${date}`, draft, 'EX', '3600');
   const memo = isPiId(date) ? `Daykeeper: keep pi digit #${piNum(date)}` : `Daykeeper: keep ${date}`;
   res.json({ ok: true, amount, memo, metadata: { app: 'daykeeper', date } });
@@ -590,6 +650,13 @@ app.put('/api/day/:date', requireUser, wrap(async (req, res) => {
   const options = cleanOptions(req.body.options);
   if (question && options.length < 2) return fail(res, 400, 'need_two_options');
   const changedPoll = question !== day.question || JSON.stringify(options) !== JSON.stringify(day.options || []);
+  if ('org' in (req.body || {})) {
+    const og = cleanOrg(req.body.org);
+    if (og.error) return fail(res, 400, og.error);
+    // a changed name or link has to be checked again
+    day.org = og.org && sameOrg(og.org, { ...day.org, verified: false }) ? { ...og.org, verified: Boolean(day.org && day.org.verified) } : og.org;
+    await syncOrgIndex(date, day.org);
+  }
   day.message = cleanText(req.body.message, LIMITS.message);
   day.question = question;
   day.options = question ? options : [];
