@@ -246,7 +246,8 @@
         el('span', { class: 'chip gold' }, '✦ ' + tp(d.date, 'keptWith', { amount: fmtPi(d.amount) })),
         el('span', { class: 'chip' }, t('keeperNo', { n: d.serial })),
         badgeChip(info.badge, info.streak),
-        el('span', { class: 'chip' }, '🎉 ' + t('cheers', { n: info.cheers }))));
+        el('span', { class: 'chip' }, '🎉 ' + t('cheers', { n: info.cheers })),
+        info.joins && info.joins.length ? el('span', { class: 'chip join-chip' }, '🤝 ' + t('joinCount', { n: info.joins.length })) : null));
   }
 
   // ---------- "A year of stars": every day of the year as a star ----------
@@ -329,7 +330,7 @@
     const next = dates.filter((x) => x.date >= today).concat(dates.filter((x) => x.date < today).reverse(), r.list.filter((x) => isPi(x.date)));
     const row = (x) => el('li', null, el('button', { type: 'button', class: 'eco-row', onclick: () => openDay(x.date) },
       el('span', { class: 'eco-ic', 'aria-hidden': 'true' }, ORG_ICON[x.org.type] || '🌐'),
-      el('span', { class: 'eco-txt' }, el('b', null, x.org.name, x.org.verified ? el('span', { class: 'org-ok' }, ' ✓') : null), el('small', null, fmtLong(x.date) + ' · @' + x.username)),
+      el('span', { class: 'eco-txt' }, el('b', null, x.org.name, x.org.verified ? el('span', { class: 'org-ok' }, ' ✓') : null), el('small', null, fmtLong(x.date) + ' · ' + (x.joined ? '🤝 ' + t('joinedTag') + ' · ' : '👑 ') + '@' + x.username)),
       el('span', { class: 'eco-go', 'aria-hidden': 'true' }, '›')));
     box.hidden = false;
     box.replaceChildren(...[
@@ -390,6 +391,7 @@
       $('#stats').replaceChildren(
         el('div', { class: 'stat' }, el('b', null, s.daysKept), el('span', null, t('statsDays'))),
         el('div', { class: 'stat' }, el('b', null, s.keepers), el('span', null, t('statsKeepers'))),
+        el('div', { class: 'stat' }, el('b', null, s.joins || 0), el('span', null, t('statsJoins'))),
         ...(s.operatorDays ? [el('p', { class: 'stat-note' }, '🛠 ' + t('opNote', { n: s.operatorDays }))] : []));
     }).catch(() => {});
 
@@ -491,6 +493,19 @@
     }
     let days = [];
     try { days = await loadMyDates(); } catch { /* offline */ }
+    let joins = [];
+    try { joins = (S.myJoins || (S.myJoins = (await api('/api/my-joins')).joins)); } catch { /* offline */ }
+    const joinedCard = joins.length ? el('div', { class: 'card', style: 'margin-top:12px' },
+      el('h3', null, '🤝 ' + t('mineJoined', { n: joins.length })),
+      el('ul', { class: 'eco-list' }, ...joins.map((j) => el('li', null, el('button', { type: 'button', class: 'eco-row', onclick: () => openDay(j.date) },
+        el('span', { class: 'eco-ic', 'aria-hidden': 'true' }, j.org ? ORG_ICON[j.org.type] : '🤝'),
+        el('span', { class: 'eco-txt' }, el('b', null, fmtLong(j.date)), el('small', null, fmtPi(j.amount) + ' Pi' + (j.message ? ' · “' + j.message + '”' : ''))),
+        el('span', { class: 'eco-go', 'aria-hidden': 'true' }, '›')))))) : null;
+    if (!days.length && joinedCard) {
+      box.replaceChildren(el('div', { class: 'card' }, el('p', null, t('mineEmpty')),
+        el('button', { class: 'btn btn-gold', type: 'button', onclick: () => show('calendar') }, '▦ ' + t('tabCalendar'))), joinedCard);
+      return;
+    }
     if (!days.length) {
       box.replaceChildren(el('div', { class: 'card' }, el('p', null, t('mineEmpty')),
         el('button', { class: 'btn btn-gold', type: 'button', onclick: () => show('calendar') }, '▦ ' + t('tabCalendar'))));
@@ -510,7 +525,8 @@
             badgeChip(d.badge, d.streak))),
         el('div', { class: 'row', style: 'flex:none;flex-direction:column;gap:6px' },
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => openDay(d.date) }, t('open')),
-          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => showCertificate(d) }, t('certificate')))))));
+          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => showCertificate(d) }, t('certificate')))))),
+      joinedCard || '');
   }
 
   function renderAbout() {
@@ -1356,6 +1372,130 @@
         adoptForm(date, info, draft)]) }, '← ' + t('previewEdit')))]);
   }
 
+  // ---------- "together": others join a kept day; the keeper stays the first payer ----------
+  function joinSection(date, info) {
+    const v = info.viewer || {};
+    const joins = info.joins || [];
+    const full = joins.length >= (info.joinMax || 100);
+    const canJoin = !v.isOwner && !v.joined && !full;
+    const item = (j) => el('li', { class: 'join-item' },
+      el('div', { class: 'join-head' }, el('b', null, '@' + j.username, markEl(j.keeper)), el('span', { class: 'chip gold' }, fmtPi(j.amount) + ' Pi')),
+      orgLine(j.org),
+      j.message ? el('p', { class: 'join-msg' }, `“${j.message}”`) : null,
+      el('div', { class: 'join-acts' },
+        j.mine ? el('button', { class: 'link-btn', type: 'button', onclick: () => joinEdit(date, j) }, t('joinEditBtn')) : null,
+        v.isAdmin && j.org ? el('button', { class: 'link-btn', type: 'button', onclick: async () => {
+          try { await api(`/api/day/${date}/join/${j.id}/verify`, { method: 'POST', body: { verified: !j.org.verified } }); S.orgs = null; openDay(date); } catch (e) { toast(errText(e.code)); }
+        } }, j.org.verified ? t('orgUnverify') : '✓ ' + t('orgVerify')) : null));
+    return el('div', { class: 'card join-card' },
+      el('h3', null, '🤝 ' + tp(date, 'joinTitle') + (joins.length ? ` · ${joins.length}` : '')),
+      el('p', { class: 'muted small', style: 'margin:0 0 8px' }, tp(date, 'joinSub', { name: info.day.username })),
+      joins.length ? el('ul', { class: 'join-list' }, ...joins.map(item)) : el('p', { class: 'muted small' }, tp(date, 'joinEmpty')),
+      v.joined ? el('p', { class: 'small join-done' }, '✓ ' + tp(date, 'joinDone')) : null,
+      full ? el('p', { class: 'small muted' }, t('joinFull')) : null,
+      canJoin ? el('button', { class: 'btn btn-gold btn-block', type: 'button', onclick: async () => {
+        if (!(await ensureLogin())) return;
+        joinForm(date, info);
+      } }, '🤝 ' + tp(date, 'joinBtn', { min: fmtPi(S.config.minPrice) })) : null);
+  }
+
+  function joinForm(date, info) {
+    const c = S.config;
+    const amount = el('input', { id: 'jamt', type: 'number', inputmode: 'decimal', min: c.minPrice, max: c.maxPrice, step: 'any', value: fmtPi(c.minPrice) });
+    const msg = el('input', { id: 'jmsg', type: 'text', maxlength: 80, placeholder: tp(date, 'joinMsgPh') });
+    const orgF = orgFields(null, 'j');
+    const agree = el('input', { id: 'jagree', type: 'checkbox' });
+    const name = S.user ? S.user.username : t('previewYou');
+    const pv = el('div', { class: 'join-item join-preview' });
+    const draw = () => {
+      const o = orgF.value();
+      pv.replaceChildren(...[
+        el('div', { class: 'join-head' }, el('b', null, '@' + name), el('span', { class: 'chip gold' }, (fmtPi(Number(amount.value) || 0)) + ' Pi')),
+        o && o.name ? orgLine({ ...o, verified: false }, { noLink: true }) : null,
+        msg.value.trim() ? el('p', { class: 'join-msg' }, `“${msg.value.trim()}”`) : null].filter(Boolean));
+    };
+    [amount, msg].forEach((x) => x.addEventListener('input', draw));
+    orgF.node.addEventListener('input', draw); orgF.node.addEventListener('change', draw);
+    const pay = el('button', { class: 'btn btn-primary btn-block', type: 'submit', disabled: true }, '🤝 ' + tp(date, 'joinPay', { amount: fmtPi(c.minPrice) }));
+    const sync = () => {
+      const a = Number(amount.value);
+      const ok = Number.isFinite(a) && a >= c.minPrice && a <= c.maxPrice;
+      pay.disabled = !(ok && agree.checked);
+      pay.textContent = '🤝 ' + tp(date, 'joinPay', { amount: ok ? fmtPi(a) : '…' });
+    };
+    amount.addEventListener('input', sync); agree.addEventListener('change', sync);
+    const form = el('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      const org = orgF.value();
+      if (org && !org.name) { toast(errText('org_name')); return; }
+      if (org && org.url && !/^https:\/\/([a-z0-9-]+\.)*(pinet|minepi)\.com(\/|$)/i.test(org.url)) { toast(errText('org_url')); return; }
+      pay.disabled = true; pay.textContent = t('paying');
+      await joinDay(date, { amount: Number(amount.value), message: msg.value.trim(), org });
+      sync();
+    } },
+      el('p', { class: 'card', style: 'margin:0' }, '👑 ' + tp(date, 'joinKeeperStays', { name: info.day.username })),
+      el('div', { class: 'field' }, el('label', { for: 'jamt' }, tp(date, 'joinAmount')), el('div', { class: 'amount-row' }, amount, el('span', null, 'Pi')),
+        el('small', { class: 'muted' }, t('amountHelp', { min: fmtPi(c.minPrice) }))),
+      el('div', { class: 'field' }, el('label', { for: 'jmsg' }, tp(date, 'joinMsg')), msg),
+      orgF.node,
+      el('div', { class: 'field' }, el('label', null, '👁 ' + t('joinPreview')), pv),
+      el('div', { class: 'card prepay' }, el('ul', null,
+        el('li', null, el('span', { class: 'pp-icon' }, '👁'), el('div', null, el('b', null, t('ppShownT')), el('p', null, t('joinShown')))),
+        el('li', null, el('span', { class: 'pp-icon' }, '✏️'), el('div', null, el('b', null, t('ppEditT')), el('p', null, t('joinEditInfo')))),
+        el('li', null, el('span', { class: 'pp-icon' }, '🔒'), el('div', null, el('b', null, t('ppOnceT')), el('p', null, tp(date, 'joinOnce')))))),
+      el('label', { class: 'check', for: 'jagree' }, agree, el('span', null, tp(date, 'joinAgree'))),
+      pay,
+      el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => openDay(date) }, '← ' + t('cancel')));
+    openSheet([el('h2', { class: 'title', id: 'sheetTitle' }, '🤝 ' + fmtLong(date)), el('p', { class: 'muted', style: 'margin:0' }, fmtWeekday(date)), form]);
+    draw(); sync();
+  }
+
+  async function joinDay(date, draft) {
+    let r;
+    try { r = await api('/api/join/reserve', { method: 'POST', body: { date, ...draft } }); } catch (e) { toast(errText(e.code)); return; }
+    const done = async (paymentId, txid) => {
+      try {
+        await api('/api/payments/complete', { method: 'POST', body: { paymentId, txid } });
+        toast(tp(date, 'joinSuccess'));
+        S.orgs = null; S.myJoins = null;
+        await openDay(date);
+      } catch (e) { toast(errText(e.code)); }
+    };
+    if (S.config.devMode && !isPiBrowser) {
+      try {
+        const f = await api('/api/dev/fake-payment', { method: 'POST', body: { amount: r.amount, metadata: r.metadata } });
+        await api('/api/payments/approve', { method: 'POST', body: { paymentId: f.paymentId } });
+        await done(f.paymentId, f.txid);
+      } catch (e) { toast(errText(e.code)); }
+      return;
+    }
+    await new Promise((resolve) => {
+      window.Pi.createPayment({ amount: r.amount, memo: r.memo, metadata: r.metadata }, {
+        onReadyForServerApproval: (paymentId) => { api('/api/payments/approve', { method: 'POST', body: { paymentId } }).catch((e) => toast(errText(e.code))); },
+        onReadyForServerCompletion: (paymentId, txid) => { done(paymentId, txid).finally(resolve); },
+        onCancel: () => { toast(errText('cancelled')); resolve(); },
+        onError: () => { toast(errText('generic')); resolve(); },
+      });
+    });
+  }
+
+  function joinEdit(date, j) {
+    const msg = el('input', { id: 'jemsg', type: 'text', maxlength: 80, value: j.message || '' });
+    const orgF = orgFields(j.org, 'je');
+    openSheet([el('h2', { class: 'title', id: 'sheetTitle' }, '🤝 ' + fmtLong(date)),
+      el('form', { class: 'stack', onsubmit: async (e) => {
+        e.preventDefault();
+        const org = orgF.value();
+        if (org && !org.name) { toast(errText('org_name')); return; }
+        try { await api(`/api/day/${date}/join`, { method: 'PUT', body: { message: msg.value, org } }); S.orgs = null; openDay(date); } catch (er) { toast(errText(er.code)); }
+      } },
+        el('div', { class: 'field' }, el('label', { for: 'jemsg' }, tp(date, 'joinMsg')), msg),
+        orgF.node,
+        el('div', { class: 'row' },
+          el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openDay(date) }, t('cancel')),
+          el('button', { class: 'btn btn-primary', type: 'submit' }, t('save'))))]);
+  }
+
   // Before paying: what is shown, how to change or remove it, what the Pi includes.
   function prepayCard(date, draft) {
     const shown = [t('ppName', { name: S.user ? '@' + S.user.username : t('previewYou') })];
@@ -1428,6 +1568,7 @@
       try { await api(`/api/day/${date}/cheer`, { method: 'POST' }); openDay(date); } catch (e) { toast(errText(e.code)); }
     } }, '🎉 ' + (v.cheered ? t('cheered') : t('cheer')));
     parts.push(cheerBtn);
+    parts.push(joinSection(date, info));
     if (v.isAdmin && d.org) parts.push(el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: async () => {
       try { await api(`/api/day/${date}/verify`, { method: 'POST', body: { verified: !d.org.verified } }); S.orgs = null; openDay(date); } catch (e) { toast(errText(e.code)); }
     } }, d.org.verified ? '↩ ' + t('orgUnverify') : '✓ ' + t('orgVerify')));
