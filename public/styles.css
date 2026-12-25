@@ -507,3 +507,4 @@ h2 { font-size: 1rem; }
 .join-preview { border-style: dashed; }
 #stats.stats { grid-template-columns: 1fr 1fr 1fr; }
 #stats .stat-note { grid-column: 1 / -1; }
+.join-owner { color: #6B5A1E; font-weight: 700; margin: 4px 0 0; }
