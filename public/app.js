@@ -167,6 +167,7 @@
     if (!S.user) { S.myDates = new Set(); return []; }
     const r = await api('/api/my-days');
     S.myDates = new Set(r.days.map((d) => d.date));
+    S.myRetired = r.retired || [];
     return r.days;
   }
 
@@ -181,6 +182,8 @@
     if (!force && S.yearCache[y]) return S.yearCache[y];
     const r = await api('/api/year/' + y);
     S.yearCache[y] = r.days;
+    S.retiredDays = S.retiredDays || new Set();
+    (r.retired || []).forEach((d) => S.retiredDays.add(d));
     S.capsules = S.capsules || {};
     S.capsules[y] = new Set(r.capsules || []);
     S.fpCounts = S.fpCounts || {};
@@ -243,7 +246,8 @@
       el('div', { class: 'chips' },
         d.capsule && !d.locked ? el('span', { class: 'chip capsule-chip' }, d.sealed ? '💌 ' + t('capsuleSealedChip', { date: fmtLong(d.date) }) : '💌 ' + t('capsuleOpenedChip')) : null,
         info.byOperator ? el('span', { class: 'chip op-chip' }, '🛠 ' + t('opChip')) : null,
-        el('span', { class: 'chip gold' }, '✦ ' + tp(d.date, 'keptWith', { amount: fmtPi(d.amount) })),
+        (d.retired ? el('span', { class: 'chip ret-chip' }, '🏅 ' + t('retChip', { md: fmtMd(d.retired), amount: fmtPi(d.amount) }))
+          : el('span', { class: 'chip gold' }, '✦ ' + tp(d.date, 'keptWith', { amount: fmtPi(d.amount) }))),
         el('span', { class: 'chip' }, t('keeperNo', { n: d.serial })),
         badgeChip(info.badge, info.streak),
         el('span', { class: 'chip' }, '🎉 ' + t('cheers', { n: info.cheers })),
@@ -274,7 +278,7 @@
         const common = !who && commonOf(date);
         cells.push(el('button', {
           type: 'button',
-          class: 'star' + fpGlow(date) + (who ? ' lit' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : '') + (date === S.skyFound ? ' found' : ''),
+          class: 'star' + fpGlow(date) + (who ? ' lit' : '') + (who && isSealedCap(date) ? ' capsule' : '') + (common ? ' common' : '') + (mine ? ' mine' : '') + (date === today ? ' now' : '') + (date === S.skyFound ? ' found' : '') + (S.retiredDays && S.retiredDays.has(date) ? ' ret' : ''),
           style: who || common ? `--tw:${((d * 7 + m * 13) % 30) / 10}s` : null,
           'aria-label': `${fmtLong(date)} — ${mine ? t('cellMine') : who ? t('cellKept', { name: who }) : common ? t('cellCommon', { name: commonName(common) }) : t('cellFree')}`,
           onclick: () => openDay(date),
@@ -495,15 +499,26 @@
     try { days = await loadMyDates(); } catch { /* offline */ }
     let joins = [];
     try { joins = (S.myJoins || (S.myJoins = (await api('/api/my-joins')).joins)); } catch { /* offline */ }
+    const ret = S.myRetired || [];
+    const retCard = ret.length ? el('div', { class: 'card ret-mine', style: 'margin-top:12px' },
+      el('h3', null, '🏅 ' + t('mineRetired', { n: ret.length })),
+      el('ul', { class: 'eco-list' }, ...ret.map((r) => el('li', null, el('button', { type: 'button', class: 'eco-row', onclick: () => {
+        const nowY = new Date().getFullYear();
+        const y = r.years.includes(nowY) ? nowY : r.years[r.years.length - 1];
+        openDay(`${y}-${r.md}`);
+      } },
+        el('span', { class: 'eco-ic', 'aria-hidden': 'true' }, '🏅'),
+        el('span', { class: 'eco-txt' }, el('b', null, t('retEvery', { md: fmtMd(r.md) })), el('small', null, t('retMineLine', { n: r.years.length, amount: fmtPi(r.amount) }))),
+        el('span', { class: 'eco-go', 'aria-hidden': 'true' }, '›')))))) : null;
     const joinedCard = joins.length ? el('div', { class: 'card', style: 'margin-top:12px' },
       el('h3', null, '🤝 ' + t('mineJoined', { n: joins.length })),
       el('ul', { class: 'eco-list' }, ...joins.map((j) => el('li', null, el('button', { type: 'button', class: 'eco-row', onclick: () => openDay(j.date) },
         el('span', { class: 'eco-ic', 'aria-hidden': 'true' }, j.org ? ORG_ICON[j.org.type] : '🤝'),
         el('span', { class: 'eco-txt' }, el('b', null, fmtLong(j.date)), el('small', null, fmtPi(j.amount) + ' Pi' + (j.message ? ' · “' + j.message + '”' : ''))),
         el('span', { class: 'eco-go', 'aria-hidden': 'true' }, '›')))))) : null;
-    if (!days.length && joinedCard) {
-      box.replaceChildren(el('div', { class: 'card' }, el('p', null, t('mineEmpty')),
-        el('button', { class: 'btn btn-gold', type: 'button', onclick: () => show('calendar') }, '▦ ' + t('tabCalendar'))), joinedCard);
+    if (!days.length && (joinedCard || retCard)) {
+      box.replaceChildren(...[el('div', { class: 'card' }, el('p', null, t('mineEmpty')),
+        el('button', { class: 'btn btn-gold', type: 'button', onclick: () => show('calendar') }, '▦ ' + t('tabCalendar'))), retCard, joinedCard].filter(Boolean));
       return;
     }
     if (!days.length) {
@@ -521,12 +536,13 @@
         el('div', null,
           el('div', { class: 'd' }, fmtLong(d.date)),
           el('div', { class: 'chips' },
-            el('span', { class: 'chip gold' }, '✦ ' + tp(d.date, 'keptWith', { amount: fmtPi(d.amount) })),
+            (d.retired ? el('span', { class: 'chip ret-chip' }, '🏅 ' + t('retChip', { md: fmtMd(d.retired), amount: fmtPi(d.amount) }))
+          : el('span', { class: 'chip gold' }, '✦ ' + tp(d.date, 'keptWith', { amount: fmtPi(d.amount) }))),
             badgeChip(d.badge, d.streak))),
         el('div', { class: 'row', style: 'flex:none;flex-direction:column;gap:6px' },
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => openDay(d.date) }, t('open')),
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => showCertificate(d) }, t('certificate')))))),
-      joinedCard || '');
+      retCard || '', joinedCard || '');
   }
 
   function renderAbout() {
@@ -1172,14 +1188,15 @@
       statusLine(date, info),
     ];
     if (!info.kept && info.common) openSheet([...head, commonView(date, info)]);
-    else if (!info.kept) openSheet([...head, footprintList(date), adoptForm(date, info)]);
+    else if (!info.kept) openSheet([...head, footprintList(date), adoptForm(date, info), isPi(date) || info.reserved ? null : retireOffer(date)].filter(Boolean));
     else openSheet([...head, keptView(date, info)]);
   }
 
   // What this day is right now, said before anything else: kept / everyone's / being paid / open.
   function statusLine(date, info) {
     let cls, txt;
-    if (info.kept) { cls = 'st-kept'; txt = '👑 ' + tp(date, 'stKept', { name: info.day ? info.day.username : '' }); }
+    if (info.kept && info.day && info.day.retired) { cls = 'st-ret'; txt = '🏅 ' + t('stRetired', { name: info.day.username, md: fmtMd(info.day.retired) }); }
+    else if (info.kept) { cls = 'st-kept'; txt = '👑 ' + tp(date, 'stKept', { name: info.day ? info.day.username : '' }); }
     else if (info.common) { cls = 'st-common'; txt = '✧ ' + t('stCommon'); }
     else if (info.reserved) { cls = 'st-busy'; txt = '⏳ ' + tp(date, 'stBusy'); }
     else { cls = 'st-free'; txt = '✦ ' + tp(date, 'stFree', { min: fmtPi(S.config.minPrice) }); }
@@ -1370,6 +1387,105 @@
         el('h2', { class: 'title', id: 'sheetTitle' }, fmtLong(date)),
         el('p', { class: 'muted', style: 'margin:0' }, fmtWeekday(date)),
         adoptForm(date, info, draft)]) }, '← ' + t('previewEdit')))]);
+  }
+
+  // ---------- retired dates (영구 결번): the same month-day, every year, one keeper ----------
+  function fmtMd(md) { return fmt('2024-' + md, { month: 'long', day: 'numeric' }); }
+  function retireOffer(date) {
+    const md = date.slice(5);
+    return el('div', { class: 'card ret-offer' },
+      el('h3', null, '🏅 ' + t('retOfferTitle', { md: fmtMd(md) })),
+      el('p', { class: 'small muted', style: 'margin:0 0 8px' }, t('retOfferSub')),
+      el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: async () => {
+        if (!(await ensureLogin())) return;
+        retireForm(md, date);
+      } }, '🏅 ' + t('retOfferBtn', { min: fmtPi(S.config.retireMin || 314) })));
+  }
+
+  async function retireForm(md, backDate) {
+    let info;
+    try { info = await api('/api/retire/' + md); } catch (e) { toast(errText(e.code)); return; }
+    if (info.retired) { toast(errText('already_retired')); return; }
+    const c = S.config; const min = c.retireMin || 314; const max = c.retireMax || 100000;
+    const yearChips = el('div', { class: 'ret-years' }, ...info.years.map((y) => el('span', {
+      class: 'ret-y ' + (y.common ? 'c' : y.keeper ? 'k' : 'm'), title: y.common ? t('retYCommon') : y.keeper ? '@' + y.keeper : t('retYMine') },
+      ...[String(y.y), y.keeper ? el('small', null, '@' + y.keeper) : y.common ? el('small', null, '✧') : null].filter(Boolean))));
+    const amount = el('input', { id: 'ramt', type: 'number', inputmode: 'decimal', min, max, step: 'any', value: fmtPi(min) });
+    const msg = el('input', { id: 'rmsg', type: 'text', maxlength: 80, placeholder: t('retMsgPh') });
+    const c1 = el('input', { id: 'rc1', type: 'checkbox' }); const c2 = el('input', { id: 'rc2', type: 'checkbox' });
+    const next = el('button', { class: 'btn btn-primary btn-block', type: 'submit', disabled: true }, t('retNext'));
+    const sync = () => { const a = Number(amount.value); next.disabled = !(a >= min && a <= max && c1.checked && c2.checked); };
+    amount.addEventListener('input', sync); c1.addEventListener('change', sync); c2.addEventListener('change', sync);
+    const step1 = el('form', { class: 'stack', onsubmit: (e) => {
+      e.preventDefault();
+      retireConfirm(md, backDate, info, { amount: Number(amount.value), message: msg.value.trim() });
+    } },
+      el('p', { class: 'card', style: 'margin:0' }, t('retExplain', { md: fmtMd(md), n: info.mine })),
+      el('div', { class: 'field' }, el('label', null, t('retYearsLabel')), yearChips, el('small', { class: 'muted' }, t('retLegend'))),
+      el('div', { class: 'field' }, el('label', { for: 'ramt' }, t('retAmount')), el('div', { class: 'amount-row' }, amount, el('span', null, 'Pi')),
+        el('small', { class: 'muted' }, t('retMinHelp', { min: fmtPi(min) }))),
+      el('div', { class: 'field' }, el('label', { for: 'rmsg' }, t('retMsg')), msg),
+      el('label', { class: 'check', for: 'rc1' }, c1, el('span', null, t('retC1'))),
+      el('label', { class: 'check', for: 'rc2' }, c2, el('span', null, t('retC2'))),
+      next,
+      el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => openDay(backDate) }, '← ' + t('cancel')));
+    openSheet([el('h2', { class: 'title', id: 'sheetTitle' }, '🏅 ' + t('retTitle', { md: fmtMd(md) })), step1]);
+    sync();
+  }
+
+  // Second confirmation: the whole decision on one screen, then the Pi wallet.
+  function retireConfirm(md, backDate, info, draft) {
+    const label = () => '🏅 ' + t('retPay', { amount: fmtPi(draft.amount) });
+    const pay = el('button', { class: 'btn btn-gold btn-block', type: 'button', onclick: async () => {
+      pay.disabled = true; pay.textContent = t('paying');
+      await retirePay(md, backDate, draft);
+      pay.disabled = false; pay.textContent = label();
+    } }, label());
+    const kept = info.years.filter((y) => y.keeper).map((y) => `${y.y} @${y.keeper}`);
+    openSheet([
+      el('h2', { class: 'title', id: 'sheetTitle' }, t('retSureTitle')),
+      el('div', { class: 'card ret-sum' },
+        el('p', { class: 'ret-big' }, '🏅 ' + t('retSumMd', { md: fmtMd(md) })),
+        el('ul', null, ...[
+          el('li', null, t('retSumYears', { n: info.mine })),
+          kept.length ? el('li', null, t('retSumKept', { list: kept.join(', ') })) : null,
+          info.years.some((y) => y.common) ? el('li', null, t('retSumCommon')) : null,
+          el('li', null, t('retSumFuture')),
+          el('li', null, t('retSumAmount', { amount: fmtPi(draft.amount) })),
+          draft.message ? el('li', null, t('retSumMsg', { msg: draft.message })) : null,
+          el('li', null, el('b', null, t('retSumFinal')))].filter(Boolean))),
+      pay,
+      el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => retireForm(md, backDate) }, '← ' + t('retBack'))]);
+  }
+
+  async function retirePay(md, backDate, draft) {
+    let r;
+    try { r = await api('/api/retire/reserve', { method: 'POST', body: { md, ...draft, confirm1: true, confirm2: true } }); } catch (e) { toast(errText(e.code)); return; }
+    const done = async (paymentId, txid) => {
+      try {
+        await api('/api/payments/complete', { method: 'POST', body: { paymentId, txid } });
+        toast(t('retSuccess', { md: fmtMd(md) }));
+        S.yearCache = {}; S.retiredDays = new Set();
+        await loadMyDates();
+        await openDay(backDate);
+      } catch (e) { toast(errText(e.code)); }
+    };
+    if (S.config.devMode && !isPiBrowser) {
+      try {
+        const f = await api('/api/dev/fake-payment', { method: 'POST', body: { amount: r.amount, metadata: r.metadata } });
+        await api('/api/payments/approve', { method: 'POST', body: { paymentId: f.paymentId } });
+        await done(f.paymentId, f.txid);
+      } catch (e) { toast(errText(e.code)); }
+      return;
+    }
+    await new Promise((resolve) => {
+      window.Pi.createPayment({ amount: r.amount, memo: r.memo, metadata: r.metadata }, {
+        onReadyForServerApproval: (paymentId) => { api('/api/payments/approve', { method: 'POST', body: { paymentId } }).catch((e) => toast(errText(e.code))); },
+        onReadyForServerCompletion: (paymentId, txid) => { done(paymentId, txid).finally(resolve); },
+        onCancel: () => { toast(errText('cancelled')); resolve(); },
+        onError: () => { toast(errText('generic')); resolve(); },
+      });
+    });
   }
 
   // ---------- "together": others join a kept day; the keeper stays the first payer ----------
