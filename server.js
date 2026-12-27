@@ -180,7 +180,7 @@ async function finalizeJoin({ uid, username, date, paymentId, txid, amount }) {
   const joins = await readJoins(date);
   const same = joins.find((j) => j.paymentId === paymentId);
   if (same) return { ok: true, join: same };
-  const day = await store.getJSON(`day:${date}`);
+  const day = await getDay(date);
   const draft = (await store.getJSON(`jdraft:${uid}:${date}`)) || {};
   if (!day || day.uid === uid || joins.some((j) => j.uid === uid) || joins.length >= JOIN_MAX) {
     await store.setJSON(`refund:${paymentId}`, { uid, username, date, paymentId, txid, amount, kind: 'join', at: Date.now() });
@@ -202,6 +202,70 @@ async function finalizeJoin({ uid, username, date, paymentId, txid, amount }) {
     ['SET', `payment:${paymentId}`, JSON.stringify({ uid, date, amount, status: 'completed', txid, kind: 'join' })],
   ]);
   return { ok: true, join };
+}
+
+// ---------- retired dates ("영구 결번"): one person keeps the same month-day every year ----------
+// Years already kept by someone stay theirs. Every other year — including years that open later —
+// belongs to the retiree. Stored once as retired:{MM-DD}; each date is read through getDay().
+const RETIRE_MIN = Number(process.env.RETIRE_MIN_PI || 314);
+const RETIRE_MAX = Number(process.env.RETIRE_MAX_PI || 100000);
+const isMd = (s) => typeof s === 'string' && /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s) && !Number.isNaN(Date.UTC(2024, Number(s.slice(0, 2)) - 1, Number(s.slice(3)))) && new Date(Date.UTC(2024, Number(s.slice(0, 2)) - 1, Number(s.slice(3)))).getUTCDate() === Number(s.slice(3));
+function validRetireAmount(v) {
+  const a = roundPi(Number(v));
+  return Number.isFinite(a) && a >= RETIRE_MIN && a <= RETIRE_MAX ? a : null;
+}
+async function getRetired(md) { return isMd(md) ? store.getJSON(`retired:${md}`) : null; }
+// The day as everyone sees it: a real record, or the retiree's year of a retired month-day.
+async function getDay(date) {
+  const real = await store.getJSON(`day:${date}`);
+  if (real || !isValidDate(date) || commonFor(date)) return real;
+  const r = await getRetired(date.slice(5));
+  if (!r) return null;
+  return { date, uid: r.uid, username: r.username, amount: r.amount, message: r.message || '', question: r.question || '',
+    options: r.options || [], capsule: false, org: r.org || null, serial: r.serial, txid: r.txid || '', paymentId: r.paymentId,
+    keptAt: r.at, retired: r.md };
+}
+// Years of this month-day in the open range and who holds each (keeper, retiree, everyone's day).
+async function retireYears(md) {
+  const r = yearRange(); const out = [];
+  for (let y = r.min; y <= r.max; y++) {
+    const date = `${y}-${md}`;
+    if (!isValidDate(date)) continue;
+    out.push({ y, date, common: Boolean(commonFor(date)), keeper: (await store.cmd('HGET', `yearmap:${y}`, date)) || null });
+  }
+  return out;
+}
+const validPayMeta = (m) => Boolean(m) && (m.kind === 'retire'
+  ? typeof m.date === 'string' && m.date.startsWith('retire:') && isMd(m.date.slice(7))
+  : isValidTarget(m.date));
+async function finalizeRetire({ uid, username, md, paymentId, txid, amount }) {
+  const ex = await getRetired(md);
+  if (ex) {
+    if (ex.paymentId === paymentId) return { ok: true, retired: ex };
+    await store.setJSON(`refund:${paymentId}`, { uid, username, md, paymentId, txid, amount, kind: 'retire', at: Date.now() });
+    await store.cmd('SADD', 'refunds', paymentId);
+    return { ok: false, error: 'retire_taken_refund_pending' };
+  }
+  const draft = (await store.getJSON(`rdraft:${uid}:${md}`)) || {};
+  const serial = await store.cmd('INCR', 'counter:serial');
+  const rec = { md, uid, username, amount: roundPi(amount), message: draft.message || '', question: '', options: [], org: null,
+    serial, txid: txid || '', paymentId, at: Date.now() };
+  const set = await store.cmd('SET', `retired:${md}`, JSON.stringify(rec), 'NX');
+  if (set !== 'OK') return finalizeRetire({ uid, username, md, paymentId, txid, amount });
+  await store.pipeline([
+    ['SADD', 'retiredset', md],
+    ['SADD', `user:${uid}:retired`, md],
+    ['SADD', 'keepers', uid],
+    ['INCR', 'counter:retired'],
+    ['INCRBY', 'total:pi', String(Math.round(rec.amount * PI_UNIT))],
+    ['DEL', `lock:retire:${md}`, `rdraft:${uid}:${md}`],
+    ['SET', `payment:${paymentId}`, JSON.stringify({ uid, date: `retire:${md}`, md, amount, status: 'completed', txid, kind: 'retire' })],
+  ]);
+  if (await store.cmd('GET', 'keepercount:built')) {
+    const now = Number(await store.cmd('HGET', 'keepercount', username)) || 0;
+    await store.cmd('HSET', 'keepercount', username, String(now + 1));
+  }
+  return { ok: true, retired: rec };
 }
 
 // ---------- finalize a paid adoption ----------
@@ -257,6 +321,8 @@ app.get('/api/config', (req, res) => {
     ok: true,
     minPrice: MIN_PRICE,
     maxPrice: MAX_PRICE,
+    retireMin: RETIRE_MIN,
+    retireMax: RETIRE_MAX,
     yearMin: r.min,
     yearMax: r.max,
     sandbox: process.env.PI_SANDBOX === '1',
@@ -340,7 +406,7 @@ app.post('/api/day/:date/verify', requireUser, wrap(async (req, res) => {
   if (!isAdmin(req.user)) return fail(res, 403, 'not_admin');
   const { date } = req.params;
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
-  const day = await store.getJSON(`day:${date}`);
+  const day = await getDay(date);
   if (!day || !day.org) return fail(res, 404, 'not_kept');
   day.org.verified = !(req.body && req.body.verified === false);
   await store.setJSON(`day:${date}`, day);
@@ -348,10 +414,10 @@ app.post('/api/day/:date/verify', requireUser, wrap(async (req, res) => {
 }));
 
 app.get('/api/stats', wrap(async (req, res) => {
-  const [serial, keepers, joins] = await store.pipeline([['GET', 'counter:serial'], ['SCARD', 'keepers'], ['GET', 'counter:joins']]);
+  const [serial, keepers, joins, retiredN] = await store.pipeline([['GET', 'counter:serial'], ['SCARD', 'keepers'], ['GET', 'counter:joins'], ['GET', 'counter:retired']]);
   const kc = await keeperCounts();
   const operatorDays = Object.entries(kc).filter(([name]) => ADMINS.includes(name.toLowerCase())).reduce((a, [, n]) => a + n, 0);
-  res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0), joins: Number(joins || 0), operatorDays });
+  res.json({ ok: true, daysKept: Number(serial || 0), keepers: Number(keepers || 0), joins: Number(joins || 0), retired: Number(retiredN || 0), operatorDays });
 }));
 
 // A calendar file for one day: all-day, repeats every year, reminders 3 days before and on the day (9:00).
@@ -495,8 +561,15 @@ app.get('/api/year/:year', wrap(async (req, res) => {
   const y = Number(req.params.year);
   const r = yearRange();
   if (!Number.isInteger(y) || y < r.min || y > r.max) return fail(res, 400, 'year_out_of_range');
-  const [flat, capsules] = await store.pipeline([['HGETALL', `yearmap:${y}`], ['SMEMBERS', `capsules:${y}`]]);
-  res.json({ ok: true, year: y, days: store.hashToObject(flat), capsules: (capsules || []).filter(isFuture), footprints: await footprintCounts(y) });
+  const [flat, capsules, rset] = await store.pipeline([['HGETALL', `yearmap:${y}`], ['SMEMBERS', `capsules:${y}`], ['SMEMBERS', 'retiredset']]);
+  const days = store.hashToObject(flat);
+  const retired = [];
+  for (const md of rset || []) {
+    const date = `${y}-${md}`;
+    if (!isValidDate(date) || commonFor(date)) continue;
+    if (!days[date]) { const r = await getRetired(md); if (r) { days[date] = r.username; retired.push(date); } }
+  }
+  res.json({ ok: true, year: y, days, retired, capsules: (capsules || []).filter(isFuture), footprints: await footprintCounts(y) });
 }));
 
 // Every kept π position → keeper name.
@@ -513,7 +586,8 @@ app.get('/api/same-day/:md', wrap(async (req, res) => {
   for (let y = r.min; y <= r.max; y++) years.push(y);
   const names = await store.pipeline(years.map((y) => ['HGET', `yearmap:${y}`, `${y}-${md}`]));
   const out = {};
-  years.forEach((y, i) => { if (isValidDate(`${y}-${md}`)) out[y] = names[i] || null; });
+  const r2 = await getRetired(md);
+  years.forEach((y, i) => { const d = `${y}-${md}`; if (isValidDate(d)) out[y] = names[i] || (r2 && !commonFor(d) ? r2.username : null); });
   res.json({ ok: true, md, years: out });
 }));
 
@@ -528,7 +602,7 @@ app.get('/api/day/:date', wrap(async (req, res) => {
     ['HGETALL', `votes:${date}`],
     ['LRANGE', `wishes:${date}`, '0', '49'],
   ]);
-  const day = dayRaw ? JSON.parse(dayRaw) : null;
+  const day = dayRaw ? JSON.parse(dayRaw) : await getDay(date);
   const common = commonFor(date);
   const out = { ok: true, date, kept: Boolean(day), reserved: !day && Boolean(lock), common };
   const wishes = (wishesRaw || []).map((w) => { try { return JSON.parse(w); } catch { return null; } }).filter(Boolean);
@@ -602,13 +676,23 @@ app.get('/api/my-days', requireUser, wrap(async (req, res) => {
     const streak = streakFor(dates, d.date);
     return { ...publicDay(d, req.user), streak, badge: badgeFor(streak) };
   });
-  res.json({ ok: true, days });
+  const mds = ((await store.cmd('SMEMBERS', `user:${req.user.uid}:retired`)) || []).sort();
+  const retired = [];
+  for (const md of mds) {
+    const r = await getRetired(md);
+    if (r) retired.push({ md, amount: r.amount, message: r.message, serial: r.serial, years: (await retireYears(md)).filter((x) => !x.common && !x.keeper).map((x) => x.y) });
+  }
+  res.json({ ok: true, days, retired });
 }));
 
 // Step 1: hold the date for 10 minutes while the Pi wallet opens.
 app.post('/api/adopt/reserve', requireUser, wrap(async (req, res) => {
   const { date } = req.body || {};
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
+  if (isValidDate(date) && !(await store.cmd('GET', `day:${date}`)) && !commonFor(date)) {
+    if (await getRetired(date.slice(5))) return fail(res, 409, 'already_kept');
+    if (await store.cmd('GET', `lock:retire:${date.slice(5)}`)) return fail(res, 409, 'being_adopted');
+  }
   const amount = validAmount(req.body.amount);
   if (amount === null) return fail(res, 400, 'invalid_amount', { minPrice: MIN_PRICE, maxPrice: MAX_PRICE });
   if (await store.cmd('GET', `day:${date}`)) return fail(res, 409, 'already_kept');
@@ -644,7 +728,7 @@ app.post('/api/join/reserve', requireUser, wrap(async (req, res) => {
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
   const amount = validAmount(req.body.amount);
   if (amount === null) return fail(res, 400, 'invalid_amount', { minPrice: MIN_PRICE, maxPrice: MAX_PRICE });
-  const day = await store.getJSON(`day:${date}`);
+  const day = await getDay(date);
   if (!day) return fail(res, 409, 'not_kept');
   if (day.uid === req.user.uid) return fail(res, 409, 'own_day');
   if (Number(await store.cmd('SISMEMBER', `joiners:${date}`, req.user.uid))) return fail(res, 409, 'already_joined');
@@ -686,6 +770,32 @@ app.post('/api/day/:date/join/:id/verify', requireUser, wrap(async (req, res) =>
   res.json({ ok: true, org: j.org });
 }));
 
+// Retirement preview: which years would be the retiree's, which stay with their keepers.
+app.get('/api/retire/:md', wrap(async (req, res) => {
+  const { md } = req.params;
+  if (!isMd(md)) return fail(res, 400, 'invalid_date');
+  const r = await getRetired(md);
+  const years = await retireYears(md);
+  res.json({ ok: true, md, min: RETIRE_MIN, max: RETIRE_MAX, retired: r ? { username: r.username, amount: r.amount, message: r.message, serial: r.serial, at: r.at } : null,
+    busy: Boolean(await store.cmd('GET', `lock:retire:${md}`)), years: years.map(({ y, common, keeper }) => ({ y, common, keeper })),
+    mine: years.filter((x) => !x.common && !x.keeper).length });
+}));
+
+app.post('/api/retire/reserve', requireUser, wrap(async (req, res) => {
+  const { md } = req.body || {};
+  if (!isMd(md)) return fail(res, 400, 'invalid_date');
+  const amount = validRetireAmount(req.body.amount);
+  if (amount === null) return fail(res, 400, 'invalid_amount', { minPrice: RETIRE_MIN, maxPrice: RETIRE_MAX });
+  if (!req.body.confirm1 || !req.body.confirm2) return fail(res, 400, 'need_confirm');
+  if (await getRetired(md)) return fail(res, 409, 'already_retired');
+  const years = await retireYears(md);
+  if (!years.some((x) => !x.common && !x.keeper)) return fail(res, 409, 'nothing_to_retire');
+  const got = await store.cmd('SET', `lock:retire:${md}`, req.user.uid, 'NX', 'EX', '600');
+  if (got !== 'OK' && (await store.cmd('GET', `lock:retire:${md}`)) !== req.user.uid) return fail(res, 409, 'being_adopted');
+  await store.setJSON(`rdraft:${req.user.uid}:${md}`, { amount, message: cleanText(req.body.message, LIMITS.message) }, 'EX', '3600');
+  res.json({ ok: true, amount, memo: `Daykeeper: retire ${md} every year`, metadata: { app: 'daykeeper', date: `retire:${md}`, kind: 'retire' } });
+}));
+
 app.post('/api/adopt/release', requireUser, wrap(async (req, res) => {
   const { date } = req.body || {};
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
@@ -701,12 +811,24 @@ app.post('/api/payments/approve', requireUser, wrap(async (req, res) => {
   const p = await pi.getPayment(paymentId);
   if (!p) return fail(res, 404, 'payment_not_found');
   const date = p.metadata && p.metadata.date;
-  if (p.user_uid !== req.user.uid || !p.metadata || p.metadata.app !== 'daykeeper' || !isValidTarget(date)) {
+  if (p.user_uid !== req.user.uid || !p.metadata || p.metadata.app !== 'daykeeper' || !validPayMeta(p.metadata)) {
     return fail(res, 400, 'payment_mismatch');
+  }
+  if (p.metadata.kind === 'retire') {
+    const md = String(p.metadata.date || '').slice(7);
+    const [holder, rd] = await Promise.all([store.cmd('GET', `lock:retire:${md}`), store.getJSON(`rdraft:${req.user.uid}:${md}`)]);
+    if (holder !== req.user.uid || !rd) return fail(res, 409, 'reservation_expired');
+    if (await getRetired(md)) return fail(res, 409, 'already_retired');
+    const rp = roundPi(p.amount);
+    if (validRetireAmount(rp) === null || Math.abs(rp - rd.amount) > 1e-7) return fail(res, 400, 'amount_mismatch');
+    await store.cmd('EXPIRE', `lock:retire:${md}`, '1800');
+    await pi.approvePayment(paymentId);
+    await store.cmd('SET', `payment:${paymentId}`, JSON.stringify({ uid: req.user.uid, date: `retire:${md}`, md, amount: rp, status: 'approved', kind: 'retire' }));
+    return res.json({ ok: true });
   }
   if (p.metadata.kind === 'join') {
     const [jd, day, joined] = await Promise.all([
-      store.getJSON(`jdraft:${req.user.uid}:${date}`), store.getJSON(`day:${date}`), store.cmd('SISMEMBER', `joiners:${date}`, req.user.uid)]);
+      store.getJSON(`jdraft:${req.user.uid}:${date}`), getDay(date), store.cmd('SISMEMBER', `joiners:${date}`, req.user.uid)]);
     if (!jd || !day) return fail(res, 409, 'reservation_expired');
     if (Number(joined)) return fail(res, 409, 'already_joined');
     const count = Number(await store.cmd('SCARD', `joiners:${date}`)) || 0;
@@ -737,6 +859,11 @@ app.post('/api/payments/complete', requireUser, wrap(async (req, res) => {
   const rec = await store.getJSON(`payment:${paymentId}`);
   if (!rec || rec.uid !== req.user.uid) return fail(res, 404, 'payment_not_found');
   if (rec.status !== 'completed') await pi.completePayment(paymentId, txid);
+  if (rec.kind === 'retire') {
+    const rr = await finalizeRetire({ uid: req.user.uid, username: req.user.username, md: rec.md, paymentId, txid, amount: rec.amount });
+    if (!rr.ok) return fail(res, 409, rr.error);
+    return res.json({ ok: true, retired: { md: rr.retired.md, username: rr.retired.username, amount: rr.retired.amount } });
+  }
   if (rec.kind === 'join') {
     const jr = await finalizeJoin({ uid: req.user.uid, username: req.user.username, date: rec.date, paymentId, txid, amount: rec.amount });
     if (!jr.ok) return fail(res, 409, jr.error);
@@ -755,8 +882,12 @@ app.post('/api/payments/incomplete', requireUser, wrap(async (req, res) => {
   if (!p || p.user_uid !== req.user.uid) return fail(res, 400, 'payment_mismatch');
   const date = p.metadata && p.metadata.date;
   const txid = p.transaction && p.transaction.txid;
-  if (txid && isValidTarget(date)) {
+  if (txid && validPayMeta(p.metadata)) {
     if (!(p.status && p.status.developer_completed)) await pi.completePayment(paymentId, txid);
+    if (p.metadata && p.metadata.kind === 'retire') {
+      const rr = await finalizeRetire({ uid: req.user.uid, username: req.user.username, md: String(p.metadata.date).slice(7), paymentId, txid, amount: p.amount });
+      return res.json({ ok: rr.ok, resolved: 'completed', date: p.metadata.date, error: rr.error });
+    }
     if (p.metadata && p.metadata.kind === 'join') {
       const jr = await finalizeJoin({ uid: req.user.uid, username: req.user.username, date, paymentId, txid, amount: p.amount });
       return res.json({ ok: jr.ok, resolved: 'completed', date, error: jr.error });
@@ -776,9 +907,15 @@ app.post('/api/payments/incomplete', requireUser, wrap(async (req, res) => {
 app.put('/api/day/:date', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
-  const day = await store.getJSON(`day:${date}`);
+  const day = await getDay(date);
   if (!day) return fail(res, 404, 'not_kept');
   if (day.uid !== req.user.uid && !isAdmin(req.user)) return fail(res, 403, 'not_owner');
+  if (day.retired) {
+    const r = await getRetired(day.retired);
+    r.message = cleanText(req.body.message, LIMITS.message);
+    await store.setJSON(`retired:${r.md}`, r);
+    return res.json({ ok: true, day: publicDay(await getDay(date), req.user) });
+  }
   const question = cleanText(req.body.question, LIMITS.question);
   const options = cleanOptions(req.body.options);
   if (question && options.length < 2) return fail(res, 400, 'need_two_options');
@@ -804,7 +941,7 @@ app.put('/api/day/:date', requireUser, wrap(async (req, res) => {
 
 app.post('/api/day/:date/cheer', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
-  if (!isValidTarget(date) || !(await store.cmd('GET', `day:${date}`))) return fail(res, 404, 'not_kept');
+  if (!isValidTarget(date) || !(await getDay(date))) return fail(res, 404, 'not_kept');
   await store.cmd('SADD', `cheers:${date}`, req.user.uid);
   res.json({ ok: true, cheers: Number(await store.cmd('SCARD', `cheers:${date}`)) });
 }));
@@ -812,7 +949,7 @@ app.post('/api/day/:date/cheer', requireUser, wrap(async (req, res) => {
 app.post('/api/day/:date/vote', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
-  const day = await store.getJSON(`day:${date}`);
+  const day = await getDay(date);
   const i = Number(req.body && req.body.option);
   if (!day || !day.question || !Number.isInteger(i) || i < 0 || i >= day.options.length) return fail(res, 400, 'invalid_vote');
   await store.cmd('HSET', `votes:${date}`, req.user.uid, String(i));
@@ -822,7 +959,7 @@ app.post('/api/day/:date/vote', requireUser, wrap(async (req, res) => {
 app.post('/api/day/:date/wish', requireUser, wrap(async (req, res) => {
   const { date } = req.params;
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
-  if (!commonFor(date) && !(await store.cmd('GET', `day:${date}`))) return fail(res, 404, 'not_kept');
+  if (!commonFor(date) && !(await getDay(date))) return fail(res, 404, 'not_kept');
   const text = cleanText(req.body && req.body.text, LIMITS.wish);
   if (!text) return fail(res, 400, 'empty_wish');
   const added = await store.cmd('SADD', `wished:${date}`, req.user.uid);
@@ -839,7 +976,7 @@ app.post('/api/day/:date/wish', requireUser, wrap(async (req, res) => {
 app.delete('/api/day/:date/wish/:id', requireUser, wrap(async (req, res) => {
   const { date, id } = req.params;
   if (!isValidTarget(date)) return fail(res, 400, 'invalid_date');
-  const day = await store.getJSON(`day:${date}`);
+  const day = await getDay(date);
   if (!day && !commonFor(date)) return fail(res, 404, 'not_kept');
   const all = await store.cmd('LRANGE', `wishes:${date}`, '0', '-1');
   const raw = all.find((w) => { try { return JSON.parse(w).id === id; } catch { return false; } });
