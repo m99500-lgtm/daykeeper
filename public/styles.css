@@ -508,3 +508,16 @@ h2 { font-size: 1rem; }
 #stats.stats { grid-template-columns: 1fr 1fr 1fr; }
 #stats .stat-note { grid-column: 1 / -1; }
 .join-owner { color: #6B5A1E; font-weight: 700; margin: 4px 0 0; }
+
+/* retired dates (영구 결번) */
+.ret-offer { border-style: dashed; }
+.ret-years { display: flex; flex-wrap: wrap; gap: 6px; }
+.ret-y { display: inline-flex; flex-direction: column; align-items: center; min-width: 52px; padding: 4px 6px; border-radius: 10px; font-weight: 800; font-size: .8rem; line-height: 1.15; }
+.ret-y small { font-weight: 600; font-size: .62rem; max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ret-y.m { background: #FFF4D6; color: #8A5A00; border: 1px solid #F4D58A; }
+.ret-y.k { background: #EEEDF3; color: #77748A; border: 1px solid #DAD7E5; }
+.ret-y.c { background: #EEF1F5; color: #4B5563; border: 1px solid #CBD2DC; }
+.ret-sum ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: .88rem; }
+.ret-big { margin: 0; font-family: var(--serif); font-size: 1.25rem; font-weight: 700; color: #3F34C4; }
+.ret-chip, .st-ret { background: linear-gradient(180deg, #FFF1C9, #F8DB8C); color: #6B4A00; border: 1px solid #E8C065; }
+.star.ret { box-shadow: 0 0 0 2px rgba(255,231,168,.9), 0 0 10px 2px rgba(244,183,64,.7); }
