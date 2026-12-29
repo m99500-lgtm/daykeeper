@@ -96,8 +96,15 @@
   function pickLang() {
     const saved = store('dk_lang');
     if (saved && window.I18N[saved]) return saved;
-    const nav = (navigator.language || 'en').slice(0, 2).toLowerCase();
-    return window.I18N[nav] ? nav : 'en';
+    const list = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'en']);
+    for (const raw of list) {
+      const full = String(raw || '').toLowerCase();
+      let code = full.split('-')[0];
+      if (code === 'tl') code = 'fil';
+      if (code === 'in') code = 'id';
+      if (window.I18N[code]) return code;
+    }
+    return 'en';
   }
   function applyStatic() {
     document.documentElement.lang = S.lang;
