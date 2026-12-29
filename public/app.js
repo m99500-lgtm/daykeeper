@@ -205,6 +205,7 @@
     if (view === 'calendar') renderCalendar();
     if (view === 'mine') renderMine();
     if (view === 'about') renderAbout();
+    if (view === 'plaza') renderPlaza();
     window.scrollTo(0, 0);
   }
   function refreshAll() { S.yearCache = {}; show(S.view); }
@@ -635,6 +636,131 @@
         } }, '✕') : null))) : el('p', { class: 'fp-sub' }, t('fpEmpty')),
       !expanded && rest > 0 ? el('button', { class: 'link-btn fp-more', type: 'button', onclick: () => renderFootprints(box, date, true, toKeeper) }, t('fpMore', { n: rest }) + ' ›') : null,
     ].filter(Boolean));
+  }
+
+
+  // ---------- Plaza: today's question + 007 quiz (shared with Dibutades) + today's footprints ----------
+  const DBT = 'https://dibutades-app.vercel.app';
+  function visitorId() {
+    let v = store('dk_vid');
+    if (!v) { v = 'v' + Math.random().toString(36).slice(2) + Date.now().toString(36); store('dk_vid', v); }
+    return v;
+  }
+  const pick = (ko, en) => (S.lang === 'ko' ? (ko || en) : (en || ko)) || '';
+  async function dbt(path, body) {
+    const res = await fetch(DBT + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+    if (!res.ok) throw new Error('dbt_' + res.status);
+    return res.json();
+  }
+  const pct = (n, total) => (total ? Math.round((n / total) * 100) : 0);
+  function pollBars(p, mine, onPick) {
+    const total = p.total || 0;
+    const voted = mine !== null && mine !== undefined;
+    return el('div', { class: 'pz-opts' }, ...p.options.map((o, i) => {
+      const n = (p.counts || [])[i] || 0;
+      const kids = [el('span', { class: 'pz-o-t' }, pick(o.ko, o.en))];
+      if (voted) kids.push(el('span', { class: 'pz-o-n' }, pct(n, total) + '%'));
+      const b = el(voted ? 'div' : 'button', { class: 'pz-opt' + (voted && i === mine ? ' me' : ''), type: voted ? null : 'button', onclick: voted ? null : () => onPick(i) },
+        voted ? el('span', { class: 'pz-fill', style: `width:${pct(n, total)}%` }) : null, ...kids);
+      return b;
+    }));
+  }
+  async function renderPlazaPoll() {
+    const box = $('#plazaPoll');
+    let p;
+    try { p = await dbt('/api/poll/today?vid=' + encodeURIComponent(visitorId())); }
+    catch { box.replaceChildren(el('p', { class: 'muted small' }, t('pzPollFail'))); return; }
+    const draw = (q) => {
+      const mine = q.myChoice;
+      const voted = mine !== null && mine !== undefined;
+      box.replaceChildren(...[
+        el('div', { class: 'pz-head' }, el('span', { class: 'pz-k' }, '🗳️ ' + t('pzPoll') + (q.theme ? ' · ' + pick(q.theme, q.themeEn) : '')),
+          el('span', { class: 'pz-meta' }, t('pzVoters', { n: fmtNum(q.total || 0) }) + (q.verified ? ' · ' + t('pzVerified', { n: fmtNum(q.verified) }) : ''))),
+        el('p', { class: 'pz-q' }, pick(q.ko, q.en)),
+        pollBars(q, mine, async (i) => {
+          try {
+            const r = await dbt('/api/poll/vote', { choice: i, visitorId: visitorId(), accessToken: S.token || undefined });
+            draw(r);
+            if (q.options[i] && q.options[i].other) document.querySelector('#plazaFp input') && document.querySelector('#plazaFp input').focus({ preventScroll: false });
+          } catch { toast(t('pzPollFail')); }
+        }),
+        voted ? el('div', { class: 'pz-after' }, el('span', null, t('pzVoted')),
+          el('button', { class: 'link-btn', type: 'button', onclick: () => { const f = $('#plazaFp'); f.scrollIntoView({ behavior: 'smooth', block: 'start' }); const inp = f.querySelector('input'); if (inp) setTimeout(() => inp.focus({ preventScroll: true }), 400); } }, t('pzToFp'))) : el('p', { class: 'pz-note' }, t('pzOther')),
+      ].filter(Boolean));
+    };
+    draw(p);
+  }
+  async function renderPlazaPast() {
+    const box = $('#plazaPast');
+    let items = [], i = 0, open = false;
+    const head = el('button', { class: 'pz-toggle', type: 'button', 'aria-expanded': 'false' }, el('span', null, t('pzPast')), el('span', { class: 'pz-arrow', 'aria-hidden': 'true' }, '▾'));
+    const body = el('div', { class: 'pz-past-body', hidden: true });
+    const paint = () => {
+      if (!items.length) { body.replaceChildren(el('p', { class: 'muted small' }, t('pzPastNone'))); return; }
+      const it = items[i];
+      const total = (it.counts || []).reduce((a, b) => a + b, 0);
+      const opts = (it.options || []).map((o, k) => ({ o, n: (it.counts || [])[k] || 0 }));
+      const top = Math.max(0, ...opts.map((x) => x.n));
+      const day = String(it.day || it.date || '').slice(0, 10);
+      body.replaceChildren(
+        el('div', { class: 'pz-head' }, el('span', { class: 'pz-meta' }, /^\d{4}-\d{2}-\d{2}$/.test(day) ? fmt(day, { month: 'long', day: 'numeric', weekday: 'short' }) : ''), el('span', { class: 'pz-meta' }, t('pzVoters', { n: fmtNum(total) }))),
+        el('p', { class: 'pz-q' }, pick(it.ko, it.en)),
+        el('div', { class: 'pz-opts' }, ...opts.map(({ o, n }) => el('div', { class: 'pz-opt' + (n === top && n > 0 ? ' me' : '') }, el('span', { class: 'pz-fill', style: `width:${pct(n, total)}%` }), el('span', { class: 'pz-o-t' }, pick(o.ko, o.en)), el('span', { class: 'pz-o-n' }, pct(n, total) + '%')))),
+        el('div', { class: 'pz-nav' },
+          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', disabled: i >= items.length - 1 ? true : null, onclick: () => { i++; paint(); } }, t('pzPrev')),
+          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', disabled: i <= 0 ? true : null, onclick: () => { i--; paint(); } }, t('pzNext'))));
+    };
+    head.addEventListener('click', async () => {
+      open = !open; body.hidden = !open; head.setAttribute('aria-expanded', String(open)); head.lastChild.textContent = open ? '▴' : '▾';
+      if (open && !items.length) { try { items = (await dbt('/api/poll/history?n=14')).items || []; } catch { items = []; } i = 0; paint(); }
+    });
+    box.replaceChildren(head, body);
+  }
+  async function renderPlazaQuiz() {
+    const box = $('#plazaQuiz');
+    let q;
+    try { q = await dbt('/api/quiz'); } catch { box.replaceChildren(el('p', { class: 'muted small' }, t('pzQuizFail'))); return; }
+    let st = {}; try { st = JSON.parse(store('dk_quiz') || '{}'); } catch { st = {}; }
+    const head = () => el('div', { class: 'pz-head' }, el('span', { class: 'pz-k pz-k-red' }, t('pzQuiz')), st.n ? el('span', { class: 'pz-streak' }, t('pzStreak', { n: st.n })) : el('span', { class: 'pz-meta' }, `${q.no}/${q.count}`));
+    const question = el('p', { class: 'pz-q' }, pick(q.q, q.qEn));
+    const showResult = (r) => {
+      const label = r.a === 'scam' ? t('pzScam') : t('pzSafe');
+      const s = r.stats || {};
+      box.replaceChildren(head(), question,
+        el('div', { class: 'pz-res ' + (r.correct ? 'ok' : 'no') },
+          el('b', null, (r.correct ? t('pzRight') : t('pzWrong')) + ' · ' + t('pzAnswer', { a: label })),
+          el('p', null, pick(r.x, r.xEn)),
+          s.total ? el('small', null, t('pzQuizStat', { n: fmtNum(s.total), p: pct(s.right || 0, s.total) })) : null,
+          el('small', null, t('pzQuizCome'))));
+    };
+    if (st.date === q.date && st.res) { showResult(st.res); return; }
+    const answer = async (c) => {
+      try {
+        const r = await dbt('/api/quiz/answer', { choice: c, visitorId: visitorId() });
+        const y = new Date(toDate(q.date).getTime() - 864e5); const yIso = iso(y.getUTCFullYear(), y.getUTCMonth(), y.getUTCDate());
+        st = { date: q.date, n: r.correct ? ((st.date === yIso ? st.n || 0 : 0) + 1) : 0, res: r };
+        store('dk_quiz', JSON.stringify(st));
+        showResult(r);
+      } catch { toast(t('pzQuizFail')); }
+    };
+    box.replaceChildren(head(), question, el('div', { class: 'pz-two' },
+      el('button', { class: 'pz-scam', type: 'button', onclick: () => answer('scam') }, t('pzScam')),
+      el('button', { class: 'pz-safe', type: 'button', onclick: () => answer('safe') }, t('pzSafe'))));
+  }
+  async function renderPlaza() {
+    const today = localToday();
+    const date = $('#plazaDate');
+    date.replaceChildren(el('div', { class: 'pz-d' }, `${Number(today.slice(5, 7))}.${Number(today.slice(8))}`, el('small', null, fmtWeekday(today))), el('div', { class: 'pz-dinfo' }, el('span', null, '…')));
+    api('/api/day/' + today).then((info) => {
+      const right = el('div', { class: 'pz-dinfo' });
+      if (info.kept) right.append(el('span', null, t('pzKeeper')), el('b', null, '@' + info.day.username, markEl(info.keeperMarks)));
+      else right.append(el('span', null, t('pzNoKeeper')), el('button', { class: 'btn btn-gold btn-sm', type: 'button', onclick: () => openDay(today) }, '✦ ' + t('pzKeep')));
+      date.replaceChild(right, date.lastChild);
+    }).catch(() => {});
+    renderPlazaPoll();
+    renderPlazaPast();
+    renderPlazaQuiz();
+    renderFootprints($('#plazaFp .fp'), today, false, null);
   }
 
   // Footprints left on a day nobody keeps (shown above the adopt form).
@@ -1894,7 +2020,7 @@
     $('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
 
-    show('today');
+    show(/plaza/.test(location.hash) ? 'plaza' : 'today');   // dibutades → daykeeper…/#plaza opens the Plaza
     if (isPiBrowser) login(); // sign in automatically inside Pi Browser
   }
 
