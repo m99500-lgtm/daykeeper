@@ -43,8 +43,16 @@
     const k = key + 'Pi';
     return isPi(date) && (dict()[k] || window.I18N.en[k]) ? t(k, vars) : t(key, vars);
   }
+  // Plural forms: a "<key>_one" / "_few" / "_many" string is used when the count calls for it.
+  const plural = (n) => { try { return new Intl.PluralRules(S.lang || 'en').select(n); } catch { return n === 1 ? 'one' : 'other'; } };
+  const countOf = (v) => { const x = Number(String(v).replace(/[^\d.]/g, '')); return Number.isFinite(x) ? x : null; };
   function t(key, vars) {
     const d = dict();
+    const cnt = vars && (vars.d !== undefined && /Soon/.test(key) ? countOf(vars.d) : vars.n !== undefined ? countOf(vars.n) : null);
+    if (cnt !== null) {
+      const cat = plural(cnt);
+      if (cat !== 'other' && typeof d[key + '_' + cat] === 'string') key = key + '_' + cat;
+    }
     let s = key.split('.').reduce((o, k) => (o ? o[k] : undefined), d);
     if (s === undefined) s = key.split('.').reduce((o, k) => (o ? o[k] : undefined), window.I18N.en) || key;
     if (typeof s === 'string' && vars) s = s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? vars[k] : ''));
@@ -349,7 +357,7 @@
       el('h2', null, '🌐 ' + t('ecoTitle')),
       el('p', { class: 'muted small' }, t('ecoSub')),
       el('div', { class: 'eco-count' },
-        el('span', null, el('b', null, fmtNum(r.count)), ' ' + t('ecoDays')),
+        el('span', null, el('b', null, fmtNum(r.count)), ' ' + t('ecoDays', { n: r.count })),
         el('span', null, el('b', null, fmtNum(r.verified)), ' ' + t('ecoVerified'))),
       next.length ? el('ul', { class: 'eco-list' }, ...next.slice(0, 5).map(row)) : el('p', { class: 'muted small' }, t('ecoEmpty')),
       next.length > 5 ? el('button', { class: 'link-btn', type: 'button', onclick: () => openSheet([
@@ -401,8 +409,8 @@
 
     api('/api/stats').then((s) => {
       $('#stats').replaceChildren(
-        el('div', { class: 'stat' }, el('b', null, s.daysKept), el('span', null, t('statsDays'))),
-        el('div', { class: 'stat' }, el('b', null, s.keepers), el('span', null, t('statsKeepers'))),
+        el('div', { class: 'stat' }, el('b', null, s.daysKept), el('span', null, t('statsDays', { n: s.daysKept }))),
+        el('div', { class: 'stat' }, el('b', null, s.keepers), el('span', null, t('statsKeepers', { n: s.keepers }))),
         el('div', { class: 'stat' }, el('b', null, s.joins || 0), el('span', null, t('statsJoins'))),
         ...(s.operatorDays ? [el('p', { class: 'stat-note' }, '🛠 ' + t('opNote', { n: s.operatorDays }))] : []));
     }).catch(() => {});
@@ -590,7 +598,7 @@
       el('p', { class: 'muted small', style: 'margin-top:0' }, t('transSub')),
       el('div', { class: 'stats', style: 'margin:10px 0' },
         el('div', { class: 'stat' }, el('b', null, fmtPi(d.totalPi)), el('span', null, t('transTotal'))),
-        el('div', { class: 'stat' }, el('b', null, d.daysKept), el('span', null, t('statsDays')))),
+        el('div', { class: 'stat' }, el('b', null, d.daysKept), el('span', null, t('statsDays', { n: d.daysKept })))),
       el('ul', { class: 'alloc' }, ...rows),
       el('h3', { style: 'margin-top:14px' }, t('transRecords')),
       recs,
@@ -888,8 +896,7 @@
       el('h3', null, '🔔 ' + t('calHead')),
       el('p', { class: 'muted small', style: 'margin:0 0 8px' }, t('calHelp')),
       el('div', { class: 'row' },
-        el('a', { class: 'btn btn-primary btn-sm', href: ics, download: `daykeeper-${date}.ics` }, '📅 ' + t('calIcs')),
-        el('a', { class: 'btn btn-ghost btn-sm', href: g, target: '_blank', rel: 'noopener' }, 'Google ' + t('calGoogle'))));
+        el('a', { class: 'btn btn-primary btn-sm', href: ics, download: `daykeeper-${date}.ics` }, '📅 ' + t('calIcs'))));
   }
 
   // ---------- New Year event: count down to everyone's New Year's Day ----------
@@ -1528,7 +1535,8 @@
     const md = date.slice(5);
     return el('div', { class: 'card ret-offer' },
       el('h3', null, '🏅 ' + t('retOfferTitle', { md: fmtMd(md) })),
-      el('p', { class: 'small muted', style: 'margin:0 0 8px' }, t('retOfferSub')),
+      el('p', { class: 'small muted', style: 'margin:0 0 4px' }, t('retOfferSub')),
+      el('p', { class: 'small ret-note', style: 'margin:0 0 8px' }, 'ⓘ ' + t('retNote')),
       el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: async () => {
         if (!(await ensureLogin())) return;
         retireForm(md, date);
@@ -1553,7 +1561,7 @@
       e.preventDefault();
       retireConfirm(md, backDate, info, { amount: Number(amount.value), message: msg.value.trim() });
     } },
-      el('p', { class: 'card', style: 'margin:0' }, t('retExplain', { md: fmtMd(md), n: info.mine })),
+      el('p', { class: 'card', style: 'margin:0' }, t('retExplain', { md: fmtMd(md), n: info.mine }), el('br'), el('small', { class: 'ret-note' }, 'ⓘ ' + t('retNote'))),
       el('div', { class: 'field' }, el('label', null, t('retYearsLabel')), yearChips, el('small', { class: 'muted' }, t('retLegend'))),
       el('div', { class: 'field' }, el('label', { for: 'ramt' }, t('retAmount')), el('div', { class: 'amount-row' }, amount, el('span', null, 'Pi')),
         el('small', { class: 'muted' }, t('retMinHelp', { min: fmtPi(min) }))),
@@ -1586,6 +1594,7 @@
           el('li', null, t('retSumFuture')),
           el('li', null, t('retSumAmount', { amount: fmtPi(draft.amount) })),
           draft.message ? el('li', null, t('retSumMsg', { msg: draft.message })) : null,
+          el('li', null, t('retNote')),
           el('li', null, el('b', null, t('retSumFinal')))].filter(Boolean))),
       pay,
       el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => retireForm(md, backDate) }, '← ' + t('retBack'))]);
