@@ -571,3 +571,5 @@ button.pz-opt:active { background: #F1EEFF; }
 #plazaFp .fp { margin: 0; padding: 0; border: 0; }
 #plazaFp .fp > h3 { margin-top: 0; }
 html:lang(ko) .pz-q, html:lang(ko) .pz-o-t, html:lang(ko) .pz-note, html:lang(ko) .pz-after, html:lang(ko) .pz-res { word-break: keep-all; }
+
+.ret-note { color: #6B5A1E; }
