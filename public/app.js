@@ -917,7 +917,7 @@
     try { together = (await api('/api/day/' + ny.date)).together || 0; } catch { /* offline */ }
     const year = ny.date.slice(0, 4);
     box.hidden = false;
-    box.replaceChildren(
+    box.replaceChildren(...[
       el('div', { class: 'event-glow', 'aria-hidden': 'true' }),
       el('div', { class: 'event-tag' }, '🎆 ' + t('nyTag')),
       el('div', { class: 'event-title' }, ny.days === 0 ? t('nyToday', { year }) : t('nyTitle', { year })),
@@ -925,7 +925,7 @@
       el('p', { class: 'event-sub' }, t('nySub', { n: together })),
       el('div', { class: 'row' },
         el('button', { class: 'btn btn-gold', type: 'button', onclick: () => openDay(ny.date) }, '🤝 ' + t('commonJoin')),
-        el('button', { class: 'btn btn-ghost-dark', type: 'button', onclick: () => fireworks(4000) }, '🎇 ' + t('nyPreview'))));
+        el('button', { class: 'btn btn-ghost-dark', type: 'button', onclick: () => fireworks(4000) }, '🎇 ' + t('nyPreview')))].filter(Boolean));
     if (ny.days === 0 && !S.nyShown) { S.nyShown = true; setTimeout(() => fireworks(7000), 600); }
   }
 
